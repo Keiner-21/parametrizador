@@ -1,0 +1,31 @@
+# Python
+__pycache__/
+*.py[cod]
+*.pyo
+.venv/
+venv/
+*.egg-info/
+dist/
+build/
+
+# Environment
+.env
+
+# IDE
+.vscode/
+.idea/
+
+# OS
+Thumbs.db
+.DS_Store
+
+# Streamlit
+.streamlit/secrets.toml
+
+# Data (archivos pesados del usuario)
+data/LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx
+data/*.parquet
+/tmp/
+
+# Claude / OpenRouter keys
+openrouter/.claude/settings.json
