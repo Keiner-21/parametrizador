@@ -206,45 +206,43 @@ with t_bases:
         st.success("Importadas.")
         st.rerun()
 
-if B is None:
-    with t_param:
-        st.warning("Primero carga las bases en la pestaña **📚 Bases de búsqueda**.")
-    st.stop()
-
 # ================================ CONTRATOS ================================
 with t_contr:
     st.subheader("📄 Contratos y otrosí")
-    st.caption("Pega los números de contrato (como vengan: uno por línea, separados por coma o 'CONTRATO No. ...'). "
-               "Los busco en la matriz de contratos activos.")
-    txt = st.text_area("Contratos", ss.get("txt_contratos", ""), height=110,
-                       placeholder="20001S50060873-24\n20001C50060874-24")
-    c1, c2 = st.columns([1, 1])
-    nit_busq = c2.text_input("…o busca todos los contratos de un NIT / nombre", "")
-    if c1.button("🔍 Consultar en la matriz", type="primary", width="stretch"):
-        lista = CT.extraer_contratos(txt)
-        if nit_busq:
-            P = buscar_prestador(B, nit_busq)
-            lista += [c for c in P["NUMERO_CONTRATO"].drop_duplicates() if c not in lista]
-        ss.txt_contratos = txt
-        ss.CI = CT.consultar(B, lista) if lista else pd.DataFrame()
-    CI = ss.get("CI")
-    if CI is not None and len(CI):
-        enc = CI[CI.ENCONTRADO == "SÍ"]
-        m1, m2, m3, m4 = st.columns(4)
-        m1.metric("Contratos consultados", len(CI))
-        m2.metric("Encontrados", len(enc))
-        m3.metric("Con otrosí", int((enc.get("TIENE_OTROSI", pd.Series(dtype=str)) == "SÍ").sum()))
-        m4.metric("Vencidos", int((enc.get("VIGENTE_HOY", pd.Series(dtype=str)) == "NO").sum()))
-        for r in enc.itertuples():
-            if r.TIENE_OTROSI == "SÍ":
-                st.warning(f"**{r.CONTRATO}** ({r.RAZON_SOCIAL}) — {r.OBSERVACION}")
-        for r in CI[CI.ENCONTRADO == "NO"].itertuples():
-            st.error(f"**{r.CONTRATO}**: no está en la matriz de contratos activos.")
-        st.dataframe(CI, width="stretch", hide_index=True)
-        if len(enc) and st.button("✅ Usar estos contratos en la parametrización", width="stretch"):
-            ss.contratos_sel = enc.CONTRATO.tolist()
-            ss.nit_sel, ss.nombre_sel = enc.NIT.iloc[0], enc.RAZON_SOCIAL.iloc[0]
-            st.success("Listo. Ve a la pestaña ⚙️ Parametrizar.")
+    if B is None:
+        st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
+    else:
+        st.caption("Pega los números de contrato (como vengan: uno por línea, separados por coma o 'CONTRATO No. ...'). "
+                   "Los busco en la matriz de contratos activos.")
+        txt = st.text_area("Contratos", ss.get("txt_contratos", ""), height=110,
+                           placeholder="20001S50060873-24\n20001C50060874-24")
+        c1, c2 = st.columns([1, 1])
+        nit_busq = c2.text_input("…o busca todos los contratos de un NIT / nombre", "")
+        if c1.button("🔍 Consultar en la matriz", type="primary", width="stretch"):
+            lista = CT.extraer_contratos(txt)
+            if nit_busq:
+                P = buscar_prestador(B, nit_busq)
+                lista += [c for c in P["NUMERO_CONTRATO"].drop_duplicates() if c not in lista]
+            ss.txt_contratos = txt
+            ss.CI = CT.consultar(B, lista) if lista else pd.DataFrame()
+        CI = ss.get("CI")
+        if CI is not None and len(CI):
+            enc = CI[CI.ENCONTRADO == "SÍ"]
+            m1, m2, m3, m4 = st.columns(4)
+            m1.metric("Contratos consultados", len(CI))
+            m2.metric("Encontrados", len(enc))
+            m3.metric("Con otrosí", int((enc.get("TIENE_OTROSI", pd.Series(dtype=str)) == "SÍ").sum()))
+            m4.metric("Vencidos", int((enc.get("VIGENTE_HOY", pd.Series(dtype=str)) == "NO").sum()))
+            for r in enc.itertuples():
+                if r.TIENE_OTROSI == "SÍ":
+                    st.warning(f"**{r.CONTRATO}** ({r.RAZON_SOCIAL}) — {r.OBSERVACION}")
+            for r in CI[CI.ENCONTRADO == "NO"].itertuples():
+                st.error(f"**{r.CONTRATO}**: no está en la matriz de contratos activos.")
+            st.dataframe(CI, width="stretch", hide_index=True)
+            if len(enc) and st.button("✅ Usar estos contratos en la parametrización", width="stretch"):
+                ss.contratos_sel = enc.CONTRATO.tolist()
+                ss.nit_sel, ss.nombre_sel = enc.NIT.iloc[0], enc.RAZON_SOCIAL.iloc[0]
+                st.success("Listo. Ve a la pestaña ⚙️ Parametrizar.")
 
 # ================================ PARAMETRIZAR ================================
 class _Salir(Exception):
@@ -254,6 +252,9 @@ class _Salir(Exception):
 with t_param:
     try:
         st.subheader("⚙️ Parametrizar anexo tarifario")
+        if B is None:
+            st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
+            raise _Salir()
 
         # ---------- Paso 1: anexo ----------
         paso("Paso 1 · Anexo tarifario del prestador")
@@ -473,58 +474,64 @@ with t_param:
 # ================================ GLOSAS ================================
 with t_glosas:
     st.subheader("⚠️ Glosas del cliente")
-    st.caption("Cruza el reporte de glosas con el anexo procesado y con HAM: causa de cada glosa y a quién le toca.")
-    gl = st.file_uploader("Reporte de glosas", type=["xlsx", "xls", "csv"], key="glosas")
-    if gl is not None:
-        if ss.get("gl_nombre") != gl.name:
-            ss.gl_nombre, ss.GL = gl.name, G.leer_glosas(gl)
-        if ss.get("A") is None:
-            st.info("Tip: procesa primero el anexo en ⚙️ Parametrizar para comparar contra las tarifas pactadas.")
-        TH_ = ss.get("TH")
-        D = G.clasificar(B, ss.GL, ss.get("A"), indice_ham(TH_) if TH_ is not None else None)
-        PC, PCOD = G.resumir(D)
-        m1, m2, m3 = st.columns(3)
-        m1.metric("Glosas", f"{len(D):,}".replace(",", "."))
-        m2.metric("Valor glosado", f"$ {D.VALOR_GLOSA.sum():,.0f}".replace(",", "."))
-        m3.metric("Le tocan a parametrización", int((D.RESPONSABLE == "PARAMETRIZACIÓN").sum()))
-        st.dataframe(PC, width="stretch", hide_index=True)
-        st.dataframe(PCOD, width="stretch", hide_index=True)
-        nit_g = ss.get("nit_sel") or (D.CONTRATO.iloc[0][:5] if len(D) else "")
-        datos_g = G.exportar(D, PC, PCOD, {"Archivo": gl.name, "Glosas": len(D), "Valor glosado": D.VALOR_GLOSA.sum(),
-                                           "Fecha": datetime.now().strftime("%Y-%m-%d %H:%M")})
-        st.download_button("⬇️ Descargar análisis de glosas", datos_g, file_name=f"ANALISIS_GLOSAS_{Path(gl.name).stem}.xlsx",
-                           mime=XLSX, width="stretch")
-        ss.contexto_ia = ss.get("contexto_ia", "") + f"\nGlosas por causa:\n{PC.to_csv(index=False)}"
+    if B is None:
+        st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
+    else:
+        st.caption("Cruza el reporte de glosas con el anexo procesado y con HAM: causa de cada glosa y a quién le toca.")
+        gl = st.file_uploader("Reporte de glosas", type=["xlsx", "xls", "csv"], key="glosas")
+        if gl is not None:
+            if ss.get("gl_nombre") != gl.name:
+                ss.gl_nombre, ss.GL = gl.name, G.leer_glosas(gl)
+            if ss.get("A") is None:
+                st.info("Tip: procesa primero el anexo en ⚙️ Parametrizar para comparar contra las tarifas pactadas.")
+            TH_ = ss.get("TH")
+            D = G.clasificar(B, ss.GL, ss.get("A"), indice_ham(TH_) if TH_ is not None else None)
+            PC, PCOD = G.resumir(D)
+            m1, m2, m3 = st.columns(3)
+            m1.metric("Glosas", f"{len(D):,}".replace(",", "."))
+            m2.metric("Valor glosado", f"$ {D.VALOR_GLOSA.sum():,.0f}".replace(",", "."))
+            m3.metric("Le tocan a parametrización", int((D.RESPONSABLE == "PARAMETRIZACIÓN").sum()))
+            st.dataframe(PC, width="stretch", hide_index=True)
+            st.dataframe(PCOD, width="stretch", hide_index=True)
+            nit_g = ss.get("nit_sel") or (D.CONTRATO.iloc[0][:5] if len(D) else "")
+            datos_g = G.exportar(D, PC, PCOD, {"Archivo": gl.name, "Glosas": len(D), "Valor glosado": D.VALOR_GLOSA.sum(),
+                                               "Fecha": datetime.now().strftime("%Y-%m-%d %H:%M")})
+            st.download_button("⬇️ Descargar análisis de glosas", datos_g, file_name=f"ANALISIS_GLOSAS_{Path(gl.name).stem}.xlsx",
+                               mime=XLSX, width="stretch")
+            ss.contexto_ia = ss.get("contexto_ia", "") + f"\nGlosas por causa:\n{PC.to_csv(index=False)}"
 
 # ================================ BUSCADOR ================================
 with t_busc:
     st.subheader("🔎 Buscar por código o por descripción")
-    c1, c2 = st.columns(2)
-    with c1:
-        cods = st.text_area("Códigos de cualquier año (uno por línea)", "937300\n908416\nA10001\n890208NSP", height=150)
-        if st.button("Buscar códigos", width="stretch"):
-            filas = []
-            for c in [x for x in cods.splitlines() if x.strip()]:
-                r = resolver_codigo(B, c)
-                filas.append({"CODIGO": c.strip(), "VIGENTE": r["codigo_vigente"], "TIPO": r["tipo"],
-                              "DESCRIPCION": r["descripcion_ham"], "ESTADO": r["estado_codigo"], "DETALLE": r["detalle"],
-                              "SUBCODIGOS": len(B.subs_por_base.get(r["codigo_vigente"], []))})
-            ss.res_cod = pd.DataFrame(filas)
-    with c2:
-        q = st.text_input("Descripción", "TERAPIA OCUPACIONAL ENFASIS EN CONDUCTA")
-        tipos = st.multiselect("Buscar en", ["CUPS", "SUBCODIGOS", "APOYO_LOGISTICO", "PAQUETE"],
-                               ["CUPS", "SUBCODIGOS", "APOYO_LOGISTICO", "PAQUETE"])
-        if q:
-            ss.res_desc = pd.DataFrame(buscar_por_descripcion(B, q, 15, tipos),
-                                       columns=["CODIGO", "DESCRIPCION", "TIPO", "PARECIDO_%"])
-    if ss.get("res_cod") is not None:
-        st.dataframe(ss.res_cod, width="stretch", hide_index=True)
-    if ss.get("res_desc") is not None:
-        st.dataframe(ss.res_desc, width="stretch", hide_index=True)
-    sc = st.text_input("Ver subcódigos de un código (ej. 938303)")
-    if sc:
-        subs = B.subs_por_base.get(sc.strip().upper(), [])
-        st.dataframe(pd.DataFrame([{"SUBCODIGO": s, **B.subcodigos[s]} for s in subs]), width="stretch", hide_index=True)
+    if B is None:
+        st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
+    else:
+        c1, c2 = st.columns(2)
+        with c1:
+            cods = st.text_area("Códigos de cualquier año (uno por línea)", "937300\n908416\nA10001\n890208NSP", height=150)
+            if st.button("Buscar códigos", width="stretch"):
+                filas = []
+                for c in [x for x in cods.splitlines() if x.strip()]:
+                    r = resolver_codigo(B, c)
+                    filas.append({"CODIGO": c.strip(), "VIGENTE": r["codigo_vigente"], "TIPO": r["tipo"],
+                                  "DESCRIPCION": r["descripcion_ham"], "ESTADO": r["estado_codigo"], "DETALLE": r["detalle"],
+                                  "SUBCODIGOS": len(B.subs_por_base.get(r["codigo_vigente"], []))})
+                ss.res_cod = pd.DataFrame(filas)
+        with c2:
+            q = st.text_input("Descripción", "TERAPIA OCUPACIONAL ENFASIS EN CONDUCTA")
+            tipos = st.multiselect("Buscar en", ["CUPS", "SUBCODIGOS", "APOYO_LOGISTICO", "PAQUETE"],
+                                   ["CUPS", "SUBCODIGOS", "APOYO_LOGISTICO", "PAQUETE"])
+            if q:
+                ss.res_desc = pd.DataFrame(buscar_por_descripcion(B, q, 15, tipos),
+                                           columns=["CODIGO", "DESCRIPCION", "TIPO", "PARECIDO_%"])
+        if ss.get("res_cod") is not None:
+            st.dataframe(ss.res_cod, width="stretch", hide_index=True)
+        if ss.get("res_desc") is not None:
+            st.dataframe(ss.res_desc, width="stretch", hide_index=True)
+        sc = st.text_input("Ver subcódigos de un código (ej. 938303)")
+        if sc:
+            subs = B.subs_por_base.get(sc.strip().upper(), [])
+            st.dataframe(pd.DataFrame([{"SUBCODIGO": s, **B.subcodigos[s]} for s in subs]), width="stretch", hide_index=True)
 
 # ================================ INVIMA ================================
 with t_invima:
