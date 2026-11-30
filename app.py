@@ -22,15 +22,64 @@ from core.motor import (analizar, reaplicar_codigos, armar_17anex, exportar_exce
                         buscar_prestador)
 from core.utils import texto
 
-st.set_page_config(page_title="Parametrizador de anexos", page_icon="🩺", layout="wide")
+st.set_page_config(page_title="Parametrizador · EPS", page_icon="🩺", layout="wide",
+                   initial_sidebar_state="expanded")
 NINGUNA = "(ninguna)"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ss = st.session_state
 
 st.markdown("""
 <style>
-div[data-testid="stMetric"] {background:#F4F7FB;border:1px solid #DCE3EC;border-radius:10px;padding:10px 14px;}
-.paso {background:#1F4E78;color:white;padding:6px 12px;border-radius:8px;font-weight:600;margin:14px 0 6px 0;}
+/* ── Globales ───────────────────────────────────────────── */
+[data-testid="stAppViewContainer"] {background:#F7F9FC;}
+[data-testid="stSidebar"] {background:#0D2B4E;}
+[data-testid="stSidebar"] * {color:#E8EDF5 !important;}
+[data-testid="stSidebar"] .stTextInput input {
+    background:#1A3A5C; border:1px solid #2E5080; color:#E8EDF5 !important;
+    border-radius:6px;
+}
+[data-testid="stSidebar"] hr {border-color:#2E5080;}
+
+/* ── Métricas ───────────────────────────────────────────── */
+div[data-testid="stMetric"] {
+    background:#FFFFFF; border:1px solid #DDE3EE; border-radius:12px;
+    padding:14px 18px; box-shadow:0 1px 4px rgba(0,0,0,.06);
+}
+div[data-testid="stMetricValue"] {font-size:1.9rem !important; font-weight:700;}
+
+/* ── Pasos ──────────────────────────────────────────────── */
+.paso {
+    background:linear-gradient(90deg,#1F4E78,#2563A8);
+    color:white; padding:8px 16px; border-radius:10px;
+    font-weight:700; font-size:.95rem; margin:18px 0 8px 0;
+    box-shadow:0 2px 6px rgba(31,78,120,.25);
+}
+
+/* ── Tabs ───────────────────────────────────────────────── */
+button[data-baseweb="tab"] {font-weight:600; font-size:.88rem;}
+button[data-baseweb="tab"][aria-selected="true"] {
+    border-bottom:3px solid #1F4E78 !important; color:#1F4E78 !important;
+}
+
+/* ── Tablas ─────────────────────────────────────────────── */
+[data-testid="stDataFrame"] th {
+    background:#EEF2FA !important; color:#1F4E78 !important; font-weight:700;
+}
+
+/* ── Badges de estado ───────────────────────────────────── */
+.badge-ok   {background:#D1FAE5;color:#065F46;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;}
+.badge-warn {background:#FEF3C7;color:#92400E;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;}
+.badge-err  {background:#FEE2E2;color:#991B1B;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;}
+.badge-info {background:#DBEAFE;color:#1E40AF;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;}
+
+/* ── Cards de info ──────────────────────────────────────── */
+.card {
+    background:#FFFFFF; border:1px solid #DDE3EE; border-radius:12px;
+    padding:16px 20px; margin-bottom:12px; box-shadow:0 1px 4px rgba(0,0,0,.05);
+}
+.card-title {font-weight:700; color:#1F4E78; font-size:1rem; margin-bottom:6px;}
+.card-row   {font-size:.88rem; color:#374151; margin:2px 0;}
+.card-row span {font-weight:600; color:#111827;}
 </style>""", unsafe_allow_html=True)
 
 
@@ -45,15 +94,53 @@ def cargar_base(_marca):
 
 # ================================ BARRA LATERAL ================================
 with st.sidebar:
-    st.title("🩺 Parametrizador")
-    st.caption("Anexo → código vigente → redondeo → cruce HAM → 17.ANEX")
-    usuario = st.text_input("Tu nombre (para el historial)", ss.get("usuario", ""))
+    st.markdown("""
+    <div style='text-align:center;padding:16px 0 8px 0;'>
+      <div style='font-size:2rem;'>🩺</div>
+      <div style='font-size:1.3rem;font-weight:800;letter-spacing:.5px;color:#E8EDF5;'>Parametrizador</div>
+      <div style='font-size:.72rem;color:#90A4BD;margin-top:3px;'>Anexo → HAM → 17.ANEX</div>
+    </div>""", unsafe_allow_html=True)
+    st.divider()
+
+    usuario = st.text_input("👤 Tu nombre (historial)", ss.get("usuario", ""),
+                             placeholder="Nombre del parametrizador")
     ss.usuario = usuario
     st.divider()
+
+    # Estado de bases
+    est = kb.estado_bases()
+    bases_ok = all(r == "SÍ" for r in est.CARGADA)
+    if bases_ok:
+        info_c = kb.info_cache()
+        st.markdown(f"""<div style='background:#0A3D1F;border:1px solid #1A7A3A;border-radius:8px;
+                        padding:10px 12px;font-size:.8rem;'>
+            <b style='color:#6EE7A0;'>✅ Bases listas</b><br>
+            <span style='color:#A7F3C4;'>{info_c.get('total_registros','?')} registros</span><br>
+            <span style='color:#6B8FA8;font-size:.72rem;'>Creado: {str(info_c.get('creado',''))[:16]}</span>
+        </div>""", unsafe_allow_html=True)
+    else:
+        st.markdown("""<div style='background:#3D1A0A;border:1px solid #7A3A1A;border-radius:8px;
+                        padding:10px 12px;font-size:.8rem;'>
+            <b style='color:#FCA5A5;'>⚠️ Sin bases</b><br>
+            <span style='color:#FCD9B6;'>Ve a 📚 Bases de búsqueda</span>
+        </div>""", unsafe_allow_html=True)
+    st.divider()
+
+    # IA
     provs = ia.proveedores_disponibles()
-    proveedor = st.selectbox("🤖 IA", provs) if provs else None
-    if not provs:
-        st.caption("IA apagada. Pon ANTHROPIC_API_KEY u OPENAI_API_KEY en el archivo .env.")
+    if provs:
+        proveedor = st.selectbox("🤖 Modelo IA", provs)
+        st.markdown(f"<span class='badge-ok'>✓ {proveedor} activo</span>", unsafe_allow_html=True)
+    else:
+        proveedor = None
+        st.markdown("""<div style='background:#2D2000;border:1px solid #6B4A00;border-radius:8px;
+                        padding:8px 12px;font-size:.78rem;color:#FCD34D;'>
+            🔑 IA apagada<br>Agrega <code>ANTHROPIC_API_KEY</code><br>u <code>OPENAI_API_KEY</code> en <code>.env</code>
+        </div>""", unsafe_allow_html=True)
+
+    st.divider()
+    st.markdown(f"<div style='font-size:.7rem;color:#4A6080;text-align:center;'>v2.0 · datos.gov.co · CUPS 2026</div>",
+                unsafe_allow_html=True)
 
 hay_base = all(r == "SÍ" for r in kb.estado_bases().CARGADA)
 B = cargar_base(kb.info_cache().get("creado")) if hay_base else None
@@ -441,25 +528,196 @@ with t_busc:
 
 # ================================ INVIMA ================================
 with t_invima:
-    st.subheader("💊 Consulta INVIMA (CUM vigentes · datos.gov.co)")
-    c1, c2 = st.columns(2)
-    cum = c1.text_input("CUM (expediente-consecutivo)", placeholder="19933064-6")
-    nom_med = c2.text_input("…o nombre / principio activo", placeholder="ACETAMINOFEN")
-    if st.button("Consultar INVIMA"):
+    st.subheader("💊 Consulta INVIMA")
+    st.caption(
+        "Consulta en tiempo real los datos oficiales del INVIMA a través del Portal de Datos Abiertos del Gobierno "
+        f"([datos.gov.co]({invima.PORTAL_DATOS_GOV})). "
+        f"Para consultas manuales avanzadas: "
+        f"[Portal Registros Sanitarios INVIMA ↗]({invima.PORTAL_INVIMA_RS})"
+    )
+
+    # --- Modos de consulta ---
+    modo = st.radio(
+        "Tipo de consulta",
+        ["🔬 Por CUM (expediente)", "📋 Por Registro Sanitario (RS)", "🔍 Por nombre / principio activo",
+         "📦 Validación masiva de CUMs"],
+        horizontal=True, label_visibility="collapsed",
+    )
+    st.divider()
+
+    # ── Modo 1: Por CUM ───────────────────────────────────────────────────
+    if modo == "🔬 Por CUM (expediente)":
+        c1, c2, c3 = st.columns([3, 1, 1])
+        cum_input = c1.text_input("CUM", placeholder="19933064-6  o  19933064",
+                                  help="Formato: expediente-consecutivo (p.ej. 19903245-2) o solo el expediente")
+        incluir_venc = c2.toggle("Incluir vencidos", value=False)
+        buscar_cum = c3.button("🔎 Consultar", type="primary", use_container_width=True, key="btn_cum")
+
+        if buscar_cum and cum_input:
+            with st.spinner("Consultando datos.gov.co…"):
+                try:
+                    filas = invima.consultar_cum(cum_input, incluir_venc)
+                    ss.inv_filas = filas
+                    ss.inv_modo = "cum"
+                except Exception as e:
+                    st.error(f"Error de conexión: {e}")
+                    ss.inv_filas = []
+
+    # ── Modo 2: Por RS ────────────────────────────────────────────────────
+    elif modo == "📋 Por Registro Sanitario (RS)":
+        c1, c2 = st.columns([4, 1])
+        rs_input = c1.text_input("Número de Registro Sanitario",
+                                  placeholder="INVIMA 2020M-0019848  o  2020M-0019848")
+        buscar_rs = c2.button("🔎 Consultar", type="primary", use_container_width=True, key="btn_rs")
+        if buscar_rs and rs_input:
+            with st.spinner("Consultando datos.gov.co…"):
+                try:
+                    filas = invima.consultar_registro_sanitario(rs_input)
+                    ss.inv_filas = filas
+                    ss.inv_modo = "rs"
+                except Exception as e:
+                    st.error(f"Error de conexión: {e}")
+                    ss.inv_filas = []
+
+    # ── Modo 3: Por nombre ────────────────────────────────────────────────
+    elif modo == "🔍 Por nombre / principio activo":
+        c1, c2, c3 = st.columns([3, 1, 1])
+        nom_input = c1.text_input("Nombre de producto o principio activo",
+                                   placeholder="ACETAMINOFEN  o  IBUPROFENO")
+        solo_meds = c2.toggle("Solo medicamentos", value=False)
+        buscar_nom = c3.button("🔎 Consultar", type="primary", use_container_width=True, key="btn_nom")
+        if buscar_nom and nom_input:
+            with st.spinner("Consultando datos.gov.co…"):
+                try:
+                    filas = invima.buscar_texto(nom_input, 60, solo_meds)
+                    ss.inv_filas = filas
+                    ss.inv_modo = "texto"
+                except Exception as e:
+                    st.error(f"Error de conexión: {e}")
+                    ss.inv_filas = []
+
+    # ── Modo 4: Validación masiva ─────────────────────────────────────────
+    else:
+        st.markdown("Pega una lista de CUMs (uno por línea) para verificar su estado de forma masiva.")
+        lista_txt = st.text_area("Lista de CUMs", height=150, placeholder="19933064-6\n19903245-2\n12345678")
+        if st.button("▶️ Validar todos", type="primary", use_container_width=True, key="btn_masivo"):
+            cums_lista = [c.strip() for c in lista_txt.splitlines() if c.strip()]
+            if cums_lista:
+                bar = st.progress(0.0, text="Consultando INVIMA…")
+                resultados_masivos = []
+                for idx, c in enumerate(cums_lista, 1):
+                    resultados_masivos.extend(invima.validar_lista_cums([c]))
+                    bar.progress(idx / len(cums_lista), text=f"Consultando {c}…")
+                bar.empty()
+                df_masivo = pd.DataFrame(resultados_masivos)
+                ss.inv_masivo = df_masivo
+            else:
+                st.warning("Escribe al menos un CUM.")
+
+        if ss.get("inv_masivo") is not None:
+            df_m = ss.inv_masivo
+            c1, c2, c3 = st.columns(3)
+            c1.metric("Total", len(df_m))
+            c2.metric("Encontrados", int(df_m.RESULTADO.str.startswith("✅").sum()))
+            c3.metric("No encontrados / Error", int((~df_m.RESULTADO.str.startswith("✅")).sum()))
+            st.dataframe(
+                df_m.drop(columns=["URL_PORTAL"]),
+                width="stretch", hide_index=True,
+                column_config={
+                    "RESULTADO": st.column_config.TextColumn("Estado", width="medium"),
+                    "VENCE": st.column_config.TextColumn("Vence"),
+                }
+            )
+            datos_exp = df_m.to_csv(index=False).encode("utf-8-sig")
+            st.download_button("⬇️ Exportar CSV", datos_exp, "validacion_invima.csv", "text/csv")
+
+    # ── Resultados de modos 1-3 ───────────────────────────────────────────
+    if modo != "📦 Validación masiva de CUMs" and ss.get("inv_filas") is not None:
+        filas = ss.inv_filas
+        err = [f for f in filas if "_error" in f]
+        ok  = [f for f in filas if "_error" not in f]
+
+        if err:
+            st.error(f"⚠️ Error al consultar: {err[0].get('_error', 'desconocido')}")
+
+        if not ok and not err:
+            st.info("🔍 Sin resultados en las bases consultadas.")
+            st.markdown(
+                f"Puedes buscar directamente en el portal oficial: "
+                f"[Consultar Registros Sanitarios INVIMA ↗]({invima.PORTAL_INVIMA_RS})",
+                unsafe_allow_html=False,
+            )
+        elif ok:
+            st.success(f"✅ {len(ok)} resultado(s) encontrado(s)")
+
+            # Cards por resultado
+            for f in ok[:10]:  # máximo 10 cards visuales
+                fuente = f.get("_fuente", "")
+                tipo   = f.get("_tipo", "")
+                url_p  = f.get("_url_portal", invima.PORTAL_INVIMA_RS)
+
+                if tipo == "medicamento":
+                    producto   = f.get("producto", f.get("nombre", ""))
+                    principio  = f.get("principioactivo", "")
+                    rs         = f.get("registrosanitario", "")
+                    estado_cum = f.get("estadocum", "")
+                    vence      = str(f.get("fechavencimiento", ""))[:10]
+                    titular    = f.get("titular", "")
+                    fabricante = f.get("fabricante", "")
+                    forma      = f.get("formafarmaceutica", "")
+                    conc       = f.get("concentracion", "")
+                    exp        = f.get("expediente", "")
+                    consec     = f.get("consecutivocum", "")
+                    cum_full   = f"{exp}-{consec}" if exp and consec else exp
+
+                    badge = (f"<span class='badge-ok'>VIGENTE</span>" if "VIGENTE" in str(estado_cum).upper()
+                             else f"<span class='badge-err'>{estado_cum}</span>")
+                    st.markdown(f"""
+                    <div class='card'>
+                      <div class='card-title'>💊 {producto} &nbsp; {badge}</div>
+                      <div class='card-row'>🔬 Principio activo: <span>{principio}</span> &nbsp;|&nbsp; Forma: <span>{forma}</span> &nbsp;|&nbsp; Conc: <span>{conc}</span></div>
+                      <div class='card-row'>🏷 CUM: <span>{cum_full}</span> &nbsp;|&nbsp; RS: <span>{rs}</span> &nbsp;|&nbsp; Vence: <span>{vence}</span></div>
+                      <div class='card-row'>🏭 Titular: <span>{titular}</span> &nbsp;|&nbsp; Fabricante: <span>{fabricante}</span></div>
+                      <div class='card-row'>📂 Fuente: <span>{fuente}</span></div>
+                    </div>""", unsafe_allow_html=True)
+                else:  # dispositivo
+                    nombre_disp = f.get("nombredispositivo", f.get("nombre", ""))
+                    rs_d        = f.get("numerors", "")
+                    estado_d    = f.get("estado", "")
+                    vence_d     = str(f.get("fechavencimientors", ""))[:10]
+                    titular_d   = f.get("titular", "")
+                    badge_d = (f"<span class='badge-ok'>VIGENTE</span>" if "VIGENTE" in str(estado_d).upper()
+                               else f"<span class='badge-warn'>{estado_d}</span>")
+                    st.markdown(f"""
+                    <div class='card'>
+                      <div class='card-title'>🩻 {nombre_disp} &nbsp; {badge_d}</div>
+                      <div class='card-row'>📋 RS: <span>{rs_d}</span> &nbsp;|&nbsp; Vence: <span>{vence_d}</span></div>
+                      <div class='card-row'>🏭 Titular: <span>{titular_d}</span></div>
+                      <div class='card-row'>📂 Fuente: <span>{fuente}</span></div>
+                    </div>""", unsafe_allow_html=True)
+
+                st.markdown(f"[🔗 Ver en portal oficial INVIMA ↗]({url_p})")
+
+            if len(ok) > 10:
+                st.info(f"Mostrando 10 de {len(ok)} resultados. Descarga la tabla completa abajo.")
+
+            # Tabla completa
+            with st.expander(f"📋 Ver tabla completa ({len(ok)} filas)"):
+                df_ok = pd.DataFrame(ok).drop(columns=["_fuente", "_tipo", "_url_portal"], errors="ignore")
+                st.dataframe(df_ok, width="stretch", hide_index=True)
+                csv_exp = df_ok.to_csv(index=False).encode("utf-8-sig")
+                st.download_button("⬇️ Exportar CSV", csv_exp, "resultados_invima.csv", "text/csv")
+
+    # ── Resultado del maestro HAM ─────────────────────────────────────────
+    cum_sidebar = None
+    if modo == "🔬 Por CUM (expediente)":
         try:
-            filas = invima.consultar_cum(cum) if cum else invima.buscar_texto(nom_med)
-            err = [f for f in filas if "_error" in f]
-            ok = [f for f in filas if "_error" not in f]
-            if err:
-                st.error(f"Error consultando INVIMA: {err[0]['_error']}")
-            if ok:
-                st.dataframe(pd.DataFrame(ok), width="stretch")
-            elif not err:
-                st.info("Sin resultados en CUM vigentes.")
-        except Exception as e:  # noqa: BLE001
-            st.error(f"No se pudo consultar: {e}")
-    if cum and B.medicamentos.get(cum.strip().upper()):
-        st.write("En tu maestro de medicamentos HAM:", B.medicamentos[cum.strip().upper()])
+            cum_sidebar = locals().get("cum_input", "")
+        except Exception:
+            pass
+    if cum_sidebar and B is not None and B.medicamentos.get(cum_sidebar.strip().upper()):
+        with st.expander("📗 Dato de tu maestro de medicamentos HAM"):
+            st.json(B.medicamentos[cum_sidebar.strip().upper()])
 
 # ================================ CHAT IA ================================
 with t_chat:

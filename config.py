@@ -36,9 +36,11 @@ UMBRAL_SUGERENCIA = 70        # % mínimo para sugerir un código por descripci�
 TOLERANCIA_TARIFA = 1         # pesos de diferencia permitidos entre tarifa anexo y HAM
 
 # ---- INVIMA (datos abiertos datos.gov.co, API Socrata) ----
-# Verifica los IDs en https://www.datos.gov.co buscando "Código Único de Medicamentos"
+# IDs de datasets en https://www.datos.gov.co
 INVIMA_DATASETS = {
-    "CUM vigentes": os.getenv("INVIMA_CUM_VIGENTES", "i7cb-raxc"),
+    "CUM vigentes":   os.getenv("INVIMA_CUM_VIGENTES",  "i7cb-raxc"),
+    "CUM vencidos":   os.getenv("INVIMA_CUM_VENCIDOS",  "i7cb-raxc"),  # mismo dataset, filtra por estado
+    "Dispositivos":   os.getenv("INVIMA_DISPOSITIVOS",  "r8gb-wmi3"),
 }
 INVIMA_APP_TOKEN = os.getenv("SOCRATA_APP_TOKEN", "")
 
