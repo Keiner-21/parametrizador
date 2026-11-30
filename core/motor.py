@@ -8,7 +8,7 @@ from rapidfuzz import fuzz, process
 
 from config import COLUMNAS_17ANEX, LISTA_TIPOS, LISTA_CONT_OTROSI, LISTA_REFERENTES, TOLERANCIA_TARIFA
 from core.homologar import resolver_codigo, revisar_subcodigo, VIGENTE, SUGERIDO
-from core.utils import texto, norm_texto, redondear, norm_codigo, contratos_en_texto, nit_en_texto
+from core.utils import texto, norm_texto, redondear, norm_codigo, contratos_en_texto, nit_en_texto, limpiar_nit
 
 COLS_ANALISIS = ["FILA", "CODIGO_ANEXO", "DESCRIPCION_ANEXO", "TARIFA_ANEXO", "TARIFA_REDONDEADA",
                  "TIPO", "CODIGO_FINAL", "DESCRIPCION_HAM", "ESTADO_CODIGO", "CAMBIO_CODIGO",
@@ -27,11 +27,17 @@ def buscar_prestador(base, texto_busqueda: str) -> pd.DataFrame:
         nits = c.loc[c["NUMERO_CONTRATO"].isin(cons), "NIT"].unique()
         if len(nits):
             return c[c["NIT"].isin(nits)]
-    nit = nit_en_texto(s) or (s if s.isdigit() else "")
+    nit = nit_en_texto(s)
+    if not nit and re.match(r"^[\d.\-\s]{6,15}$", s):
+        nit = limpiar_nit(s)
     if nit:
         r = c[c["NIT"] == nit]
         if len(r):
             return r
+    if len(s) >= 4 and not re.match(r"^[\d.\-\s]+$", s):
+        sub = c[c["RAZON_SOCIAL"].astype(str).str.upper().str.contains(s, regex=False, na=False)]
+        if len(sub):
+            return sub
     q_tok = _tokens_nombre(re.sub(r"\d{5}[SC]\d+-\d{2}", " ", s))
     if not q_tok:
         return c.iloc[0:0]

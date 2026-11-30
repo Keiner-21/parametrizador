@@ -4,7 +4,7 @@ from datetime import datetime
 
 import pandas as pd
 
-from core.utils import texto, contratos_en_texto
+from core.utils import texto, contratos_en_texto, limpiar_nit
 
 
 def _fecha(v):
@@ -66,4 +66,7 @@ def consultar(base, contratos: list) -> pd.DataFrame:
 
 def contratos_del_nit(base, nit: str) -> list:
     c = base.contratos
-    return c.loc[c["NIT"] == str(nit), "NUMERO_CONTRATO"].drop_duplicates().tolist()
+    n = limpiar_nit(nit)
+    if not n:
+        return []
+    return c.loc[c["NIT"] == n, "NUMERO_CONTRATO"].drop_duplicates().tolist()

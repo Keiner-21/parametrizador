@@ -4,7 +4,7 @@ from collections import Counter
 import pandas as pd
 
 from core.anexo import leer_libro, detectar_encabezado, tabla_con_encabezado, _tiene
-from core.utils import texto, norm_codigo, norm_texto, parse_pesos, contratos_en_texto
+from core.utils import texto, norm_codigo, norm_texto, parse_pesos, contratos_en_texto, limpiar_nit
 
 
 def leer_reporte_ham(archivo):
@@ -52,9 +52,11 @@ def tabla_ham(t: pd.DataFrame, cols: dict, nit: str = None, solo_activos: bool =
     """Una fila por (contrato, código) con la tarifa más frecuente entre municipios."""
     d = t.copy()
     if cols.get("nit") and nit:
-        d = d[d[cols["nit"]].map(lambda x: texto(x).split(".")[0]) == str(nit)]
+        nit_n = limpiar_nit(nit)
+        if nit_n:
+            d = d[d[cols["nit"]].map(limpiar_nit) == nit_n]
     if solo_activos and cols.get("estado"):
-        d = d[d[cols["estado"]].map(lambda x: texto(x).upper()).isin(["ACTIVO", "ACTIVA", "TRUE", "SI", ""])]
+        d = d[d[cols["estado"]].map(lambda x: texto(x).upper()).isin(["ACTIVO", "ACTIVA", "ACT", "A", "TRUE", "SI", "SÍ", "1", "VIGENTE", ""])]
     filas = {}
     for _, r in d.iterrows():
         cod = norm_codigo(r[cols["codigo"]]).upper()
@@ -124,7 +126,7 @@ def comparar_anexo_vs_ham(analisis: pd.DataFrame, tabla: pd.DataFrame, contratos
     ham = {(r.CONTRATO, r.CODIGO): r for r in tabla.itertuples()}
     usados = set()
     for con in contratos:
-        tabla_con = tabla[tabla.CONTRATO == con]
+        tabla_con = tabla[(tabla.CONTRATO == con) | (tabla.CONTRATO == "*")]
         for idx, r in analisis.iterrows():
             cod = texto(r.CODIGO_FINAL).upper()
             if not cod:
@@ -132,7 +134,8 @@ def comparar_anexo_vs_ham(analisis: pd.DataFrame, tabla: pd.DataFrame, contratos
                               "TARIFA_ANEXO": r.TARIFA_REDONDEADA, "TARIFA_HAM": None, "CODIGO_HAM_SUGERIDO": None,
                               "ACCION": "REVISAR", "RESULTADO": "Ítem del anexo sin código vigente: definir código"})
                 continue
-            h = ham.get((con, cod))
+            h = ham.get((con, cod)) or ham.get(("*", cod))
+            h_key = (con, cod) if (con, cod) in ham else ("*", cod)
             sugerido, pje = None, 0
             if h is None:
                 res = "FALTA EN HAM (parametrizar)"
@@ -140,10 +143,10 @@ def comparar_anexo_vs_ham(analisis: pd.DataFrame, tabla: pd.DataFrame, contratos
                 res = "SIN TARIFA PARA COMPARAR"
             elif abs(redondear(h.TARIFA_HAM) - r.TARIFA_REDONDEADA) <= 1:
                 res = "OK"
-                usados.add((con, cod))
+                usados.add(h_key)
             else:
                 res = "TARIFA DISTINTA (actualizar HAM)"
-            usados_con = {u[1] for u in usados if u[0] == con}
+            usados_con = {u[1] for u in usados if u[0] in (con, "*")}
             if res != "OK":
                 sugerido, pje = _codigo_ham_equivalente(r, tabla_con, usados_con, base)
             else:
@@ -154,14 +157,14 @@ def comparar_anexo_vs_ham(analisis: pd.DataFrame, tabla: pd.DataFrame, contratos
                                                         piso=max(80, actual + 10))
             if sugerido:
                 res = f"YA EXISTE EN HAM COMO {sugerido} (misma tarifa): usar ese código"
-                usados.add((con, sugerido))
+                usados.add((con, sugerido) if (con, sugerido) in ham else ("*", sugerido))
             filas.append({"FILA_ANALISIS": idx, "CONTRATO": con, "CODIGO": cod, "DESCRIPCION": r.DESCRIPCION_ANEXO,
                           "TARIFA_ANEXO": r.TARIFA_REDONDEADA, "TARIFA_HAM": None if h is None else h.TARIFA_HAM,
                           "CODIGO_HAM_SUGERIDO": sugerido, "ACCION": _accion(res), "RESULTADO": res})
             if h is not None and res == "OK":
-                usados.add((con, cod))
+                usados.add(h_key)
     for (con, cod), h in ham.items():
-        if con in contratos and (con, cod) not in usados:
+        if (con in contratos or con == "*") and (con, cod) not in usados:
             nota = "Está en HAM pero no en el anexo: sobra"
             if base is not None:
                 from core.homologar import resolver_codigo, VIGENTE

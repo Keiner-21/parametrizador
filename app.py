@@ -20,7 +20,7 @@ from core.ham import (leer_reporte_ham, sugerir_columnas_ham, tabla_ham, indice_
 from core.homologar import resolver_codigo, revisar_subcodigo, buscar_por_descripcion
 from core.motor import (analizar, reaplicar_codigos, armar_17anex, exportar_excel, resumen, nombre_salida,
                         buscar_prestador)
-from core.utils import texto
+from core.utils import texto, limpiar_nit
 
 st.set_page_config(page_title="Parametrizador · EPS", page_icon="🩺", layout="wide",
                    initial_sidebar_state="expanded")
@@ -212,21 +212,36 @@ with t_contr:
     if B is None:
         st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
     else:
-        st.caption("Pega los números de contrato (como vengan: uno por línea, separados por coma o 'CONTRATO No. ...'). "
-                   "Los busco en la matriz de contratos activos.")
-        txt = st.text_area("Contratos", ss.get("txt_contratos", ""), height=110,
-                           placeholder="20001S50060873-24\n20001C50060874-24")
-        c1, c2 = st.columns([1, 1])
-        nit_busq = c2.text_input("…o busca todos los contratos de un NIT / nombre", "")
-        if c1.button("🔍 Consultar en la matriz", type="primary", width="stretch"):
+        st.caption("Busca por **NIT**, **nombre del prestador** o pega los **números de contrato** (uno por línea, con comas o 'CONTRATO No. ...').")
+        with st.form("form_contratos"):
+            c1, c2 = st.columns([1, 1])
+            nit_busq = c1.text_input("🔎 Buscar todos los contratos por NIT o nombre", ss.get("nit_busq", ""),
+                                     placeholder="Ej: 900358922  o  900.358.922-1  o  CLINICA DE LA COSTA")
+            txt = c2.text_area("…o pega números de contrato (o varios NITs)", ss.get("txt_contratos", ""), height=90,
+                               placeholder="20001S50060873-24\n20001C50060874-24")
+            buscar_c = st.form_submit_button("🔍 Consultar en la matriz", type="primary", width="stretch")
+
+        if buscar_c:
             lista = CT.extraer_contratos(txt)
-            if nit_busq:
-                P = buscar_prestador(B, nit_busq)
+            # También permitir pegar NITs línea por línea en el área de texto
+            for linea in (txt or "").splitlines():
+                lin = linea.strip()
+                if lin and not CT.extraer_contratos(lin):
+                    P_lin = buscar_prestador(B, lin)
+                    if len(P_lin):
+                        lista += [c for c in P_lin["NUMERO_CONTRATO"].drop_duplicates() if c not in lista]
+            if nit_busq.strip():
+                P = buscar_prestador(B, nit_busq.strip())
                 lista += [c for c in P["NUMERO_CONTRATO"].drop_duplicates() if c not in lista]
             ss.txt_contratos = txt
+            ss.nit_busq = nit_busq
             ss.CI = CT.consultar(B, lista) if lista else pd.DataFrame()
+            ss.CI_buscado = True
+
         CI = ss.get("CI")
-        if CI is not None and len(CI):
+        if ss.get("CI_buscado") and (CI is None or not len(CI)):
+            st.warning("⚠️ No se encontraron contratos en la matriz para ese NIT, nombre o número de contrato.")
+        elif CI is not None and len(CI):
             enc = CI[CI.ENCONTRADO == "SÍ"]
             m1, m2, m3, m4 = st.columns(4)
             m1.metric("Contratos consultados", len(CI))
@@ -304,9 +319,14 @@ with t_param:
         # ---------- Paso 3: prestador y contratos ----------
         paso("Paso 3 · Prestador y contratos")
         contratos_ham = []
+        nit_ham = ""
         if HT is not None and hs.get("contrato"):
             contratos_ham = sorted({CT.extraer_contratos(texto(x))[0] if CT.extraer_contratos(texto(x)) else texto(x).upper()
-                                    for x in HT[hs["contrato"]]})
+                                    for x in HT[hs["contrato"]] if texto(x)})
+        if HT is not None and hs.get("nit"):
+            nits_h = [limpiar_nit(x) for x in HT[hs["nit"]] if limpiar_nit(x)]
+            if nits_h:
+                nit_ham = nits_h[0]
         pre = ss.get("contratos_sel") or CT.extraer_contratos(arch.name) or contratos_ham
         nit_def, nom_def = ss.get("nit_sel", ""), ss.get("nombre_sel", "")
         if not nit_def:
@@ -316,14 +336,19 @@ with t_param:
                 nit_def, nom_def = e.NIT, e.RAZON_SOCIAL
             else:
                 P = buscar_prestador(B, Path(arch.name).stem)
+                if not len(P) and nit_ham:
+                    P = buscar_prestador(B, nit_ham)
                 if len(P):
                     nit_def, nom_def = P.NIT.iloc[0], P.RAZON_SOCIAL.iloc[0]
                     pre = pre or CT.contratos_del_nit(B, nit_def)
+                elif nit_ham:
+                    nit_def = nit_ham
         c1, c2 = st.columns([1, 2])
         nit = c1.text_input("NIT", nit_def)
         nombre = c2.text_input("Nombre del prestador", nom_def)
         opciones = sorted(set(pre) | set(CT.contratos_del_nit(B, nit) if nit else []) | set(contratos_ham))
-        contratos = st.multiselect("Contratos a los que aplica el anexo", opciones, default=[c for c in pre if c in opciones])
+        def_contratos = [c for c in (contratos_ham if (HT is not None and contratos_ham and not ss.get("contratos_sel")) else pre) if c in opciones]
+        contratos = st.multiselect("Contratos a los que aplica el anexo", opciones, default=def_contratos)
         CI_sel = CT.consultar(B, contratos) if contratos else pd.DataFrame()
         if len(CI_sel):
             for r in CI_sel.itertuples():
@@ -345,13 +370,19 @@ with t_param:
             with st.spinner("Buscando códigos vigentes, subcódigos y cruzando con HAM…"):
                 A = analizar(B, items, EQ.indice(nit))
                 TH = tabla_ham(HT, hs, nit) if HT is not None and hs.get("codigo") and hs.get("tarifa") else None
+                if TH is not None and TH.empty and nit:
+                    TH_sin_nit = tabla_ham(HT, hs, None)
+                    if len(TH_sin_nit):
+                        st.warning(f"⚠️ El NIT `{nit}` no coincidió en el archivo HAM; se comparará usando todos los registros del archivo HAM ({len(TH_sin_nit)} filas).")
+                        TH = TH_sin_nit
+                contratos_cruce = contratos or (sorted(TH["CONTRATO"].unique()) if TH is not None and len(TH) else [])
                 CMP = None
-                if TH is not None and contratos:
-                    CMP = comparar_anexo_vs_ham(A, TH, contratos, B)
+                if TH is not None and len(TH) and contratos_cruce:
+                    CMP = comparar_anexo_vs_ham(A, TH, contratos_cruce, B)
                     if auto_ham and (CMP.ACCION == "USAR CÓDIGO HAM").any():
                         A = reaplicar_codigos(B, aplicar_codigos_ham(A, CMP, TH))
-                        CMP = comparar_anexo_vs_ham(A, TH, contratos, B)
-                ss.update(A=A, TH=TH, CMP=CMP, A_original=A.copy(), IA={})
+                        CMP = comparar_anexo_vs_ham(A, TH, contratos_cruce, B)
+                ss.update(A=A, TH=TH, CMP=CMP, A_original=A.copy(), IA={}, contratos_cruce=contratos_cruce)
 
         A = ss.get("A")
         if A is None:
@@ -388,8 +419,9 @@ with t_param:
             if c1.button("🔁 Recalcular con mis correcciones", width="stretch"):
                 A = reaplicar_codigos(B, A)
                 ss.A = A
-                if TH is not None and contratos:
-                    ss.CMP = comparar_anexo_vs_ham(A, TH, contratos, B)
+                contratos_eff = contratos or ss.get("contratos_cruce") or []
+                if TH is not None and contratos_eff:
+                    ss.CMP = comparar_anexo_vs_ham(A, TH, contratos_eff, B)
                 st.rerun()
             if c2.button("🧠 Guardar mis correcciones como equivalencias", width="stretch"):
                 orig = ss.get("A_original")
@@ -426,7 +458,7 @@ with t_param:
                         ss.CMP = comparar_anexo_vs_ham(ss.A, TH, contratos, B)
                     st.rerun()
 
-        def _lista(accion, vacio):
+        def _lista(accion, vacio, nombre_csv="cruce_ham.csv"):
             if CMP is None:
                 st.info("Adjunta el reporte HAM para ver esta lista.")
                 return
@@ -435,30 +467,34 @@ with t_param:
                 st.success(vacio)
             else:
                 st.dataframe(sub, width="stretch", hide_index=True)
+                st.download_button(f"⬇️ Descargar {nombre_csv} ({len(sub)} filas)",
+                                   sub.to_csv(index=False).encode("utf-8-sig"),
+                                   file_name=nombre_csv, mime="text/csv")
 
         with r2:
             st.caption("Están en el anexo con código vigente pero **no están en HAM** para ese contrato.")
-            _lista("PARAMETRIZAR", "Nada por parametrizar 🎉")
+            _lista("PARAMETRIZAR", "Nada por parametrizar 🎉", "parametrizar_en_ham.csv")
         with r3:
             st.caption("Están en HAM pero con una **tarifa distinta** a la del anexo (ya redondeada).")
-            _lista("ACTUALIZAR TARIFA", "Todas las tarifas de HAM coinciden con el anexo.")
+            _lista("ACTUALIZAR TARIFA", "Todas las tarifas de HAM coinciden con el anexo.", "actualizar_tarifa_ham.csv")
         with r4:
-            st.caption("Están en HAM pero **no están en el anexo**: sobran y se deben eliminar/inactivar.")
-            _lista("ELIMINAR", "En HAM no sobra nada.")
+            st.caption("Están en HAM pero **no están en el anexo**: sobran y se deben **eliminar / inactivar**.")
+            _lista("ELIMINAR", "En HAM no sobra nada.", "inactivar_eliminar_de_ham.csv")
         with r5:
             st.caption("Ítems del anexo sin código vigente claro (eliminados, desagregados, sin código).")
             _lista("REVISAR", "Nada pendiente por revisar en el cruce.")
             st.dataframe(A[A.REVISAR == "SI"][["FILA", "CODIGO_ANEXO", "DESCRIPCION_ANEXO", "CODIGO_FINAL", "ESTADO_CODIGO",
                                                "OBSERVACION", "ALTERNATIVAS"]], width="stretch", hide_index=True)
         with r6:
-            if not contratos or not nit:
+            contratos_eff = contratos or ss.get("contratos_cruce") or []
+            if not contratos_eff or not nit:
                 st.warning("Faltan el NIT o los contratos (Paso 3).")
             else:
                 A2 = reaplicar_codigos(B, A)
                 idx_ham = indice_ham(TH) if TH is not None else None
-                TEC = armar_17anex(A2, nit, nombre, contratos, cont_otrosi, referente, idx_ham)
-                CMP2 = comparar_anexo_vs_ham(A2, TH, contratos, B) if TH is not None else None
-                R = resumen(A2, TEC, nit, nombre, contratos, CMP2)
+                TEC = armar_17anex(A2, nit, nombre, contratos_eff, cont_otrosi, referente, idx_ham)
+                CMP2 = comparar_anexo_vs_ham(A2, TH, contratos_eff, B) if TH is not None else None
+                R = resumen(A2, TEC, nit, nombre, contratos_eff, CMP2)
                 st.dataframe(TEC, width="stretch", hide_index=True)
                 datos = exportar_excel(TEC, A2, R, CMP2, CI_sel)
                 nom = nombre_salida(nit, nombre)
@@ -531,7 +567,10 @@ with t_busc:
         sc = st.text_input("Ver subcódigos de un código (ej. 938303)")
         if sc:
             subs = B.subs_por_base.get(sc.strip().upper(), [])
-            st.dataframe(pd.DataFrame([{"SUBCODIGO": s, **B.subcodigos[s]} for s in subs]), width="stretch", hide_index=True)
+            if subs:
+                st.dataframe(pd.DataFrame([{"SUBCODIGO": s, **B.subcodigos[s]} for s in subs]), width="stretch", hide_index=True)
+            else:
+                st.info("No se encontraron subcódigos para ese código.")
 
 # ================================ INVIMA ================================
 with t_invima:

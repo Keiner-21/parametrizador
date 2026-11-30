@@ -98,9 +98,18 @@ def contratos_en_texto(s: str) -> list:
     return list(dict.fromkeys(_RE_CONTRATO.findall(s.upper() if s else "")))
 
 
+def limpiar_nit(v: str) -> str:
+    """Extrae solo los dígitos del NIT/cédula sin puntos, espacios ni dígito de verificación (-DV)."""
+    s = texto(v).split(".")[0] if re.match(r"^\d+\.0+$", texto(v)) else texto(v)
+    s = s.split("-")[0]
+    return re.sub(r"[^0-9]", "", s)
+
+
 def nit_en_texto(s: str) -> str:
-    m = re.search(r"(?<!\d)(8\d{8}|9\d{8})(?!\d)", s or "")
-    return m.group(1) if m else ""
+    if not s:
+        return ""
+    m = re.search(r"(?<!\d)(\d{3}\.\d{3}\.\d{3}(?:-\d)?|\d{6,10}-\d|8\d{8}|9\d{8})(?!\d)", s)
+    return limpiar_nit(m.group(1)) if m else ""
 
 
 def nombre_archivo_seguro(s: str) -> str:
