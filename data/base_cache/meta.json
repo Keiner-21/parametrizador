@@ -1,0 +1,52 @@
+{
+ "componentes": {
+  "traza": {
+   "filas": 10190,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / Trazabilidad_BD",
+   "fecha": "2026-11-30 13:15"
+  },
+  "traza_min": {
+   "filas": 102400,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / TRAZA MINISTERIO",
+   "fecha": "2026-11-30 13:16"
+  },
+  "servicios": {
+   "filas": 10611,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / PEGAR SERVICIOS",
+   "fecha": "2026-11-30 13:16"
+  },
+  "subcodigos": {
+   "filas": 19369,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / PEGAR SUBCODIGOS",
+   "fecha": "2026-11-30 13:16"
+  },
+  "medicamentos": {
+   "filas": 83052,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / PEGAR MEDICAMENTOS",
+   "fecha": "2026-11-30 13:16"
+  },
+  "insumos": {
+   "filas": 437563,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / PEGAR INSUMOS",
+   "fecha": "2026-11-30 13:19"
+  },
+  "paquetes": {
+   "filas": 13886,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / PEGAR PAQUETES",
+   "fecha": "2026-11-30 13:19"
+  },
+  "apoyos": {
+   "filas": 3943,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / PEGAR APOYOS",
+   "fecha": "2026-11-30 13:19"
+  },
+  "contratos": {
+   "filas": 9476,
+   "origen": "Libro: LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx / SHEET",
+   "fecha": "2026-11-30 13:19"
+  }
+ },
+ "libro": "D:\\parametrizador\\parametrizador\\data\\LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx",
+ "mtime": 1796062180.3091464,
+ "creado": "Mon Nov 30 13:19:59 2026"
+}

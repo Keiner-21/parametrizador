@@ -25,6 +25,7 @@ Thumbs.db
 # Data (archivos pesados del usuario)
 data/LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx
 data/*.parquet
+data/base_cache/
 /tmp/
 
 # Claude / OpenRouter keys
