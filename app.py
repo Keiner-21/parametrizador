@@ -14,7 +14,7 @@ from core import contratos as CT
 from core import equivalencias as EQ
 from core import glosas as G
 from core import historial as H
-from core import ia, invima
+from core import ia, invima, ui
 from core.anexo import leer_libro, elegir_hoja, detectar_encabezado, tabla_con_encabezado, sugerir_columnas, extraer_items
 from core.ham import (leer_reporte_ham, sugerir_columnas_ham, tabla_ham, indice_ham, comparar_anexo_vs_ham,
                       aplicar_codigos_ham)
@@ -23,69 +23,19 @@ from core.motor import (analizar, reaplicar_codigos, armar_17anex, exportar_exce
                         buscar_prestador)
 from core.utils import texto, limpiar_nit
 
-st.set_page_config(page_title="Parametrizador · EPS", page_icon="🩺", layout="wide",
-                   initial_sidebar_state="expanded")
+_LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo.svg"
+st.set_page_config(
+    page_title="Parametrizador · EPS",
+    page_icon=str(_LOGO_PATH) if _LOGO_PATH.exists() else "🩺",
+    layout="wide",
+    initial_sidebar_state="expanded",
+)
 NINGUNA = "(ninguna)"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 ss = st.session_state
 
-st.markdown("""
-<style>
-/* ── Globales ───────────────────────────────────────────── */
-[data-testid="stAppViewContainer"] {background:#F7F9FC;}
-[data-testid="stSidebar"] {background:#0D2B4E;}
-[data-testid="stSidebar"] * {color:#E8EDF5 !important;}
-[data-testid="stSidebar"] .stTextInput input {
-    background:#1A3A5C; border:1px solid #2E5080; color:#E8EDF5 !important;
-    border-radius:6px;
-}
-[data-testid="stSidebar"] hr {border-color:#2E5080;}
-
-/* ── Métricas ───────────────────────────────────────────── */
-div[data-testid="stMetric"] {
-    background:#FFFFFF; border:1px solid #DDE3EE; border-radius:12px;
-    padding:14px 18px; box-shadow:0 1px 4px rgba(0,0,0,.06);
-}
-div[data-testid="stMetricValue"] {font-size:1.9rem !important; font-weight:700;}
-
-/* ── Pasos ──────────────────────────────────────────────── */
-.paso {
-    background:linear-gradient(90deg,#1F4E78,#2563A8);
-    color:white; padding:8px 16px; border-radius:10px;
-    font-weight:700; font-size:.95rem; margin:18px 0 8px 0;
-    box-shadow:0 2px 6px rgba(31,78,120,.25);
-}
-
-/* ── Tabs ───────────────────────────────────────────────── */
-button[data-baseweb="tab"] {font-weight:600; font-size:.88rem;}
-button[data-baseweb="tab"][aria-selected="true"] {
-    border-bottom:3px solid #1F4E78 !important; color:#1F4E78 !important;
-}
-
-/* ── Tablas ─────────────────────────────────────────────── */
-[data-testid="stDataFrame"] th {
-    background:#EEF2FA !important; color:#1F4E78 !important; font-weight:700;
-}
-
-/* ── Badges de estado ───────────────────────────────────── */
-.badge-ok   {background:#D1FAE5;color:#065F46;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;}
-.badge-warn {background:#FEF3C7;color:#92400E;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;}
-.badge-err  {background:#FEE2E2;color:#991B1B;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;}
-.badge-info {background:#DBEAFE;color:#1E40AF;padding:2px 10px;border-radius:12px;font-size:.8rem;font-weight:600;}
-
-/* ── Cards de info ──────────────────────────────────────── */
-.card {
-    background:#FFFFFF; border:1px solid #DDE3EE; border-radius:12px;
-    padding:16px 20px; margin-bottom:12px; box-shadow:0 1px 4px rgba(0,0,0,.05);
-}
-.card-title {font-weight:700; color:#1F4E78; font-size:1rem; margin-bottom:6px;}
-.card-row   {font-size:.88rem; color:#374151; margin:2px 0;}
-.card-row span {font-weight:600; color:#111827;}
-</style>""", unsafe_allow_html=True)
-
-
-def paso(txt):
-    st.markdown(f'<div class="paso">{txt}</div>', unsafe_allow_html=True)
+ui.inyectar_estilos()
+paso = ui.paso
 
 
 @st.cache_resource(show_spinner="Cargando bases de búsqueda…")
@@ -95,12 +45,7 @@ def cargar_base(_marca):
 
 # ================================ BARRA LATERAL ================================
 with st.sidebar:
-    st.markdown("""
-    <div style='text-align:center;padding:16px 0 8px 0;'>
-      <div style='font-size:2rem;'>🩺</div>
-      <div style='font-size:1.3rem;font-weight:800;letter-spacing:.5px;color:#E8EDF5;'>Parametrizador</div>
-      <div style='font-size:.72rem;color:#90A4BD;margin-top:3px;'>Anexo → HAM → 17.ANEX</div>
-    </div>""", unsafe_allow_html=True)
+    ui.render_sidebar_brand()
     st.divider()
 
     usuario = st.text_input("👤 Tu nombre (historial)", ss.get("usuario", ""),
@@ -146,16 +91,21 @@ with st.sidebar:
 hay_base = all(r == "SÍ" for r in kb.estado_bases().CARGADA)
 B = cargar_base(kb.info_cache().get("creado")) if hay_base else None
 
-tabs = st.tabs(["Parametrizar", "Contratos y otrosi", "Bases de busqueda", "Glosas",
-                "Buscador", "INVIMA", "Agente IA", "Historial"])
+ui.render_hero(hay_base, kb.info_cache() if hay_base else {}, proveedor)
+
+tabs = st.tabs(["⚙️ Parametrizar", "📄 Contratos y otrosí", "📚 Bases de búsqueda", "⚠️ Glosas",
+                "🔎 Buscador", "💊 INVIMA", "🤖 Agente IA", "🕘 Historial"])
 t_param, t_contr, t_bases, t_glosas, t_busc, t_invima, t_chat, t_hist = tabs
 
 # ================================ BASES ================================
 with t_bases:
-    st.subheader("📚 Bases de búsqueda")
-    st.caption("Son las tablas con las que se cruza cada código (o descripción). Puedes cargar el libro completo "
-               "o actualizar una sola base cuando descargues un export nuevo de HAM.")
-    st.dataframe(kb.estado_bases().drop(columns=["CLAVE"]), width="stretch", hide_index=True)
+    ui.section_header("bases", "Bases de búsqueda",
+                      "Tablas oficiales y maestras contra las que se cruza cada código y descripción.")
+    c_tab, c_fig = st.columns([3, 2])
+    with c_tab:
+        st.dataframe(est.drop(columns=["CLAVE"]), width="stretch", hide_index=True)
+    with c_fig:
+        ui.render_figuras_bases(est)
 
     c1, c2 = st.columns(2)
     with c1:
@@ -209,7 +159,8 @@ with t_bases:
 
 # ================================ CONTRATOS ================================
 with t_contr:
-    st.subheader("📄 Contratos y otrosí")
+    ui.section_header("contratos", "Contratos y otrosí",
+                      "Consulta por NIT, razón social o número de contrato en la matriz de contratación.")
     if B is None:
         st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
     else:
@@ -249,6 +200,7 @@ with t_contr:
             m2.metric("Encontrados", len(enc))
             m3.metric("Con otrosí", int((enc.get("TIENE_OTROSI", pd.Series(dtype=str)) == "SÍ").sum()))
             m4.metric("Vencidos", int((enc.get("VIGENTE_HOY", pd.Series(dtype=str)) == "NO").sum()))
+            ui.render_figuras_contratos(CI)
             for r in enc.itertuples():
                 if r.TIENE_OTROSI == "SÍ":
                     st.warning(f"**{r.CONTRATO}** ({r.RAZON_SOCIAL}) — {r.OBSERVACION}")
@@ -267,7 +219,8 @@ class _Salir(Exception):
 
 with t_param:
     try:
-        st.subheader("⚙️ Parametrizar anexo tarifario")
+        ui.section_header("parametrizar", "Parametrizar anexo tarifario",
+                          "Homologa códigos CUPS/CUMS, redondea tarifas, cruza contra HAM y genera el 17.ANEX.")
         if B is None:
             st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
             raise _Salir()
@@ -402,6 +355,7 @@ with t_param:
         m[4].metric("✏️ Tarifa", int(cnt.get("ACTUALIZAR TARIFA", 0)))
         m[5].metric("🗑️ Eliminar", int(cnt.get("ELIMINAR", 0)))
         m[6].metric("🔎 Revisar", int((A.REVISAR == "SI").sum()))
+        ui.render_figuras_parametrizacion(A, CMP)
         if CMP is None:
             st.info("Sin reporte HAM: solo se transformó el anexo (códigos vigentes y redondeo). "
                     "Adjunta el servicio por contrato HAM para saber qué parametrizar o eliminar.")
@@ -511,7 +465,8 @@ with t_param:
 
 # ================================ GLOSAS ================================
 with t_glosas:
-    st.subheader("⚠️ Glosas del cliente")
+    ui.section_header("glosas", "Glosas del cliente",
+                      "Clasifica la causa de cada glosa y asigna el responsable comparando anexo y HAM.")
     if B is None:
         st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
     else:
@@ -529,6 +484,7 @@ with t_glosas:
             m1.metric("Glosas", f"{len(D):,}".replace(",", "."))
             m2.metric("Valor glosado", f"$ {D.VALOR_GLOSA.sum():,.0f}".replace(",", "."))
             m3.metric("Le tocan a parametrización", int((D.RESPONSABLE == "PARAMETRIZACIÓN").sum()))
+            ui.render_figuras_glosas(PC)
             st.dataframe(PC, width="stretch", hide_index=True)
             st.dataframe(PCOD, width="stretch", hide_index=True)
             nit_g = ss.get("nit_sel") or (D.CONTRATO.iloc[0][:5] if len(D) else "")
@@ -540,7 +496,8 @@ with t_glosas:
 
 # ================================ BUSCADOR ================================
 with t_busc:
-    st.subheader("Buscador de codigos / CUMS por descripcion")
+    ui.section_header("buscador", "Buscador de códigos, CUMS y descripciones",
+                      "Consulta códigos vigentes de cualquier año, subcódigos HAM o busca por descripción.")
     if B is None:
         st.warning("Primero debes construir o cargar las bases en la pestaña **Bases de busqueda**.")
     else:
@@ -594,7 +551,8 @@ with t_busc:
                 st.info("Sin sugerencias claras.")
 # ================================ INVIMA ================================
 with t_invima:
-    st.subheader("💊 Consulta INVIMA")
+    ui.section_header("invima", "Consulta INVIMA",
+                      "Verificación en tiempo real de CUM, registros sanitarios y dispositivos en datos.gov.co.")
     st.caption(
         "Consulta en tiempo real los datos oficiales del INVIMA a través del Portal de Datos Abiertos del Gobierno "
         f"([datos.gov.co]({invima.PORTAL_DATOS_GOV})). "
@@ -787,7 +745,8 @@ with t_invima:
 
 # ================================ CHAT IA ================================
 with t_chat:
-    st.subheader("💬 Agente de parametrización")
+    ui.section_header("ia", "Agente de parametrización",
+                      "Asistente IA entrenado para resolver códigos dudosos usando únicamente tu base oficial.")
     if not proveedor:
         st.info("Configura una API key (OpenRouter, Claude u OpenAI) en el archivo .env para usar el agente.")
     else:
@@ -810,12 +769,17 @@ with t_chat:
 
 # ================================ HISTORIAL ================================
 with t_hist:
-    st.subheader("Historial")
+    ui.section_header("historial", "Historial de actividad",
+                      "Registro local de anexos procesados y acciones realizadas por el equipo.")
     regs = H.cargar(300)
     if not regs:
         st.info("Aun no hay historial. Se guarda al procesar anexos y otras acciones.")
     else:
         dfh = pd.DataFrame(regs)
+        hm1, hm2, hm3 = st.columns(3)
+        hm1.metric("Acciones registradas", len(dfh))
+        hm2.metric("Usuarios activos", int(dfh["usuario"].nunique()) if "usuario" in dfh.columns else 0)
+        hm3.metric("Último registro", str(dfh["fecha"].iloc[0])[:16] if "fecha" in dfh.columns and len(dfh) else "—")
         c1, c2, c3 = st.columns([2,1,1])
         usuario_f = c1.text_input("Filtrar por usuario", "")
         accion_f = c2.text_input("Filtrar por accion", "")

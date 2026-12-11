@@ -2,7 +2,12 @@
 toolbarMode = "minimal"
 
 [theme]
-primaryColor = "#1F4E78"
+base = "light"
+primaryColor = "#0F4C81"
+backgroundColor = "#F4F7FB"
+secondaryBackgroundColor = "#FFFFFF"
+textColor = "#0F172A"
+font = "sans serif"
 
 [server]
 maxUploadSize = 400
