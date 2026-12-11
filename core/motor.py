@@ -101,16 +101,20 @@ def analizar(base, items: pd.DataFrame, equivalencias: dict = None) -> pd.DataFr
         obs = [r.get("detalle", "")]
         revisar = r["estado_codigo"] != VIGENTE
         if r["estado_codigo"] == SUGERIDO and (sim or 0) >= 97:
-            revisar = False  # coincidencia casi exacta por descripción
-        if tar is None:
-            obs.append("Sin tarifa")
+            revisar = False  # coincidencia casi exacta por descripcion
+        if tar is None or float(tar) == 0:
+            if tar is not None and float(tar) == 0:
+                obs.append("Tarifa en cero: se marca NO CUMPLE")
+                tar = None
+            else:
+                obs.append("Sin tarifa")
             revisar = True
         elif round(tar, 6) != int(tar):
             obs.append(f"Tarifa con decimales ({tar}); se redondea")
         if sim is not None and sim < 60 and r.get("codigo_vigente"):
-            obs.append(f"Descripción poco parecida a HAM ({sim}%)")
+            obs.append(f"Descripcion poco parecida a HAM ({sim}%)")
             revisar = True
-        if "Posible subcódigo" in r.get("detalle", ""):
+        if "Posible subc��digo" in r.get("detalle", ""):
             revisar = True
         cod_n = norm_codigo(cod)
         filas.append({
@@ -123,11 +127,12 @@ def analizar(base, items: pd.DataFrame, equivalencias: dict = None) -> pd.DataFr
             "ALTERNATIVAS": " || ".join(f"{a[0]} - {a[1]} ({a[3]}%)" for a in r.get("alternativas", [])[:5]),
             "FUENTE": r.get("fuente", ""),
         })
-    return pd.DataFrame(filas, columns=COLS_ANALISIS)
+    df = pd.DataFrame(filas, columns=COLS_ANALISIS)
+    return _resolver_duplicados_tarifa(df, base)
 
 
 def reaplicar_codigos(base, analisis: pd.DataFrame) -> pd.DataFrame:
-    """Después de que el usuario corrige CODIGO_FINAL a mano, actualiza tipo y descripción HAM."""
+    """Despues de que el usuario corrige CODIGO_FINAL a mano, actualiza tipo y descripcion HAM."""
     a = analisis.copy()
     for i, r in a.iterrows():
         cf = norm_codigo(r.CODIGO_FINAL)
@@ -138,6 +143,54 @@ def reaplicar_codigos(base, analisis: pd.DataFrame) -> pd.DataFrame:
             a.at[i, "CODIGO_FINAL"] = res["codigo_vigente"]
             a.at[i, "TIPO"] = res["tipo"]
             a.at[i, "DESCRIPCION_HAM"] = res["descripcion_ham"]
+    return _resolver_duplicados_tarifa(a, base)
+
+
+def _resolver_duplicados_tarifa(df: pd.DataFrame, base) -> pd.DataFrame:
+    """Si un mismo CODIGO_FINAL queda con tarifas distintas, asigna subcodigo por descripcion o sugiere crear."""
+    if df.empty or "CODIGO_FINAL" not in df.columns:
+        return df
+    a = df.copy()
+    for cod, grp in a.groupby(a["CODIGO_FINAL"].map(lambda x: texto(x).upper()), dropna=False):
+        cod = texto(cod).upper()
+        if not cod:
+            continue
+        tarifas = {float(t) for t in grp["TARIFA_REDONDEADA"] if pd.notna(t) and float(t) != 0}
+        if len(tarifas) <= 1:
+            continue
+        subs = base.subs_por_base.get(cod, []) if base is not None else []
+        usados = set()
+        for idx, r in grp.iterrows():
+            desc = texto(r.DESCRIPCION_ANEXO)
+            elegido = None
+            mejor = 0
+            # buscar subcodigo del mismo codigo cuya descripcion se parezca
+            for s in subs:
+                if s in usados:
+                    continue
+                sdesc = base.subcodigos.get(s, {}).get("desc", "")
+                p = fuzz.token_set_ratio(norm_texto(desc), norm_texto(sdesc)) if desc and sdesc else 0
+                # premio si hay pistas de numero/variante en la descripcion
+                nums_r = set(re.findall(r"\b\d+\b", norm_texto(desc)))
+                nums_s = set(re.findall(r"\b\d+\b", norm_texto(sdesc)))
+                if nums_r and nums_r == nums_s:
+                    p += 20
+                if p > mejor:
+                    mejor, elegido = p, s
+            if elegido and mejor >= 60:
+                usados.add(elegido)
+                a.at[idx, "CODIGO_FINAL"] = elegido
+                info = base.subcodigos.get(elegido, {})
+                a.at[idx, "TIPO"] = "SUBCODIGOS"
+                a.at[idx, "DESCRIPCION_HAM"] = info.get("desc", a.at[idx, "DESCRIPCION_HAM"])
+                a.at[idx, "ESTADO_CODIGO"] = "SUBCODIGO ASIGNADO POR TARIFA"
+                a.at[idx, "OBSERVACION"] = (texto(a.at[idx, "OBSERVACION"]) + f" | Codigo repetido con tarifas distintas: asignado subcodigo {elegido} por descripcion.").strip(" |")
+                a.at[idx, "REVISAR"] = "SI" if mejor < 85 else a.at[idx, "REVISAR"]
+            else:
+                sug = f"{cod}-{int(r.TARIFA_REDONDEADA) if pd.notna(r.TARIFA_REDONDEADA) else 'X'}"
+                a.at[idx, "OBSERVACION"] = (texto(a.at[idx, "OBSERVACION"]) + f" | Codigo repetido con tarifas distintas ({len(tarifas)} tarifas). No hay subcodigo claro; sugerir crear subcodigo (ej. {sug}) segun descripcion.").strip(" |")
+                a.at[idx, "REVISAR"] = "SI"
+                a.at[idx, "ESTADO_CODIGO"] = texto(a.at[idx, "ESTADO_CODIGO"]) or "REVISAR"
     return a
 
 
@@ -155,11 +208,17 @@ def armar_17anex(analisis: pd.DataFrame, nit: str, nombre: str, contratos: list,
                 t_ham = idx_ham.get((con.upper(), key), idx_ham.get(("*", key)))
                 if (con.upper(), key) not in idx_ham and ("*", key) not in idx_ham:
                     estado = "NO PARAMETRIZADO"
-                elif t_ham is None or tar is None:
+                elif t_ham is None or tar is None or float(tar) == 0:
                     estado = "NO CUMPLE"
+                    if tar is not None and float(tar) == 0:
+                        tar = None
                 else:
                     t_ham = redondear(t_ham)
                     estado = "CUMPLE" if abs(t_ham - tar) <= TOLERANCIA_TARIFA else "NO CUMPLE"
+            else:
+                if tar is not None and float(tar) == 0:
+                    estado = "NO CUMPLE"
+                    tar = None
             if not cod_final:
                 estado = "SIN CODIGO"
             filas.append({

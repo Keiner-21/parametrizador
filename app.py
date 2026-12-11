@@ -13,6 +13,7 @@ from core import base as kb
 from core import contratos as CT
 from core import equivalencias as EQ
 from core import glosas as G
+from core import historial as H
 from core import ia, invima
 from core.anexo import leer_libro, elegir_hoja, detectar_encabezado, tabla_con_encabezado, sugerir_columnas, extraer_items
 from core.ham import (leer_reporte_ham, sugerir_columnas_ham, tabla_ham, indice_ham, comparar_anexo_vs_ham,
@@ -145,9 +146,9 @@ with st.sidebar:
 hay_base = all(r == "SÍ" for r in kb.estado_bases().CARGADA)
 B = cargar_base(kb.info_cache().get("creado")) if hay_base else None
 
-tabs = st.tabs(["⚙️ Parametrizar", "📄 Contratos y otrosí", "📚 Bases de búsqueda", "⚠️ Glosas",
-                "🔎 Buscador", "💊 INVIMA", "💬 Agente IA"])
-t_param, t_contr, t_bases, t_glosas, t_busc, t_invima, t_chat = tabs
+tabs = st.tabs(["Parametrizar", "Contratos y otrosi", "Bases de busqueda", "Glosas",
+                "Buscador", "INVIMA", "Agente IA", "Historial"])
+t_param, t_contr, t_bases, t_glosas, t_busc, t_invima, t_chat, t_hist = tabs
 
 # ================================ BASES ================================
 with t_bases:
@@ -383,6 +384,7 @@ with t_param:
                         A = reaplicar_codigos(B, aplicar_codigos_ham(A, CMP, TH))
                         CMP = comparar_anexo_vs_ham(A, TH, contratos_cruce, B)
                 ss.update(A=A, TH=TH, CMP=CMP, A_original=A.copy(), IA={}, contratos_cruce=contratos_cruce)
+                H.agregar(ss.get("usuario"), "Procesar anexo", f"{arch.name} | NIT {nit} | items={len(A)} | contratos={','.join(contratos_cruce[:3])}")
 
         A = ss.get("A")
         if A is None:
@@ -538,14 +540,14 @@ with t_glosas:
 
 # ================================ BUSCADOR ================================
 with t_busc:
-    st.subheader("🔎 Buscar por código o por descripción")
+    st.subheader("Buscador de codigos / CUMS por descripcion")
     if B is None:
-        st.warning("⚠️ Primero debes construir o cargar las bases en la pestaña **📚 Bases de búsqueda**.")
+        st.warning("Primero debes construir o cargar las bases en la pestaña **Bases de busqueda**.")
     else:
         c1, c2 = st.columns(2)
         with c1:
-            cods = st.text_area("Códigos de cualquier año (uno por línea)", "937300\n908416\nA10001\n890208NSP", height=150)
-            if st.button("Buscar códigos", width="stretch"):
+            cods = st.text_area("Codigos de cualquier año (uno por linea)", "937300\n908416\nA10001\n890208NSP", height=150)
+            if st.button("Buscar codigos", width="stretch"):
                 filas = []
                 for c in [x for x in cods.splitlines() if x.strip()]:
                     r = resolver_codigo(B, c)
@@ -554,24 +556,42 @@ with t_busc:
                                   "SUBCODIGOS": len(B.subs_por_base.get(r["codigo_vigente"], []))})
                 ss.res_cod = pd.DataFrame(filas)
         with c2:
-            q = st.text_input("Descripción", "TERAPIA OCUPACIONAL ENFASIS EN CONDUCTA")
-            tipos = st.multiselect("Buscar en", ["CUPS", "SUBCODIGOS", "APOYO_LOGISTICO", "PAQUETE"],
-                                   ["CUPS", "SUBCODIGOS", "APOYO_LOGISTICO", "PAQUETE"])
-            if q:
-                ss.res_desc = pd.DataFrame(buscar_por_descripcion(B, q, 15, tipos),
-                                           columns=["CODIGO", "DESCRIPCION", "TIPO", "PARECIDO_%"])
+            q = st.text_input("Descripcion (CUPS / CUMS / insumos / otros)", "ACETAMINOFEN TABLETA")
+            tipos = st.multiselect("Buscar en", ["CUPS", "SUBCODIGOS", "APOYO_LOGISTICO", "PAQUETE", "CUMS", "INSUMOS_DISPOSITIVOS"],
+                                   ["CUPS", "SUBCODIGOS", "APOYO_LOGISTICO", "PAQUETE", "CUMS", "INSUMOS_DISPOSITIVOS"])
+            if st.button("Buscar por descripcion", width="stretch"):
+                if q:
+                    ss.res_desc = pd.DataFrame(buscar_por_descripcion(B, q, 20, tipos),
+                                               columns=["CODIGO", "DESCRIPCION", "TIPO", "PARECIDO_%"])
         if ss.get("res_cod") is not None:
             st.dataframe(ss.res_cod, width="stretch", hide_index=True)
+            st.download_button("Descargar codigos (TXT)", ss.res_cod.to_csv(index=False, sep="\t").encode("utf-8-sig"),
+                               file_name="busqueda_codigos.txt", mime="text/plain")
         if ss.get("res_desc") is not None:
+            st.caption("Resultados por descripcion (incluye CUMS).")
             st.dataframe(ss.res_desc, width="stretch", hide_index=True)
-        sc = st.text_input("Ver subcódigos de un código (ej. 938303)")
+            st.download_button("Descargar descripcion (TXT)", ss.res_desc.to_csv(index=False, sep="\t").encode("utf-8-sig"),
+                               file_name="busqueda_descripcion.txt", mime="text/plain")
+        sc = st.text_input("Ver subcodigos de un codigo (ej. 938303)")
         if sc:
             subs = B.subs_por_base.get(sc.strip().upper(), [])
             if subs:
                 st.dataframe(pd.DataFrame([{"SUBCODIGO": s, **B.subcodigos[s]} for s in subs]), width="stretch", hide_index=True)
             else:
-                st.info("No se encontraron subcódigos para ese código.")
+                st.info("No se encontraron subcodigos para ese codigo.")
 
+        st.divider()
+        st.markdown("**Cuadro de sugerencia rapida**")
+        sug_q = st.text_input("Escribe una descripcion y te sugiero codigo", key="sug_q", placeholder="Ej: CONSULTA DE CONTROL MEDICINA GENERAL")
+        if sug_q:
+            sugs = buscar_por_descripcion(B, sug_q, 8, tipos)
+            if sugs:
+                sdf = pd.DataFrame(sugs, columns=["CODIGO", "DESCRIPCION", "TIPO", "PARECIDO_%"])
+                st.dataframe(sdf, width="stretch", hide_index=True)
+                mejor = sugs[0]
+                st.success(f"Sugerido: {mejor[0]} ({mejor[2]}) - {mejor[1]} [{mejor[3]}%]")
+            else:
+                st.info("Sin sugerencias claras.")
 # ================================ INVIMA ================================
 with t_invima:
     st.subheader("💊 Consulta INVIMA")
@@ -787,3 +807,24 @@ with t_chat:
                     resp = f"Error con la IA: {e}"
                 st.markdown(resp)
             hist.append({"role": "assistant", "content": resp})
+
+# ================================ HISTORIAL ================================
+with t_hist:
+    st.subheader("Historial")
+    regs = H.cargar(300)
+    if not regs:
+        st.info("Aun no hay historial. Se guarda al procesar anexos y otras acciones.")
+    else:
+        dfh = pd.DataFrame(regs)
+        c1, c2, c3 = st.columns([2,1,1])
+        usuario_f = c1.text_input("Filtrar por usuario", "")
+        accion_f = c2.text_input("Filtrar por accion", "")
+        if usuario_f:
+            dfh = dfh[dfh["usuario"].astype(str).str.contains(usuario_f, case=False, na=False)]
+        if accion_f:
+            dfh = dfh[dfh["accion"].astype(str).str.contains(accion_f, case=False, na=False)]
+        st.dataframe(dfh, width="stretch", hide_index=True)
+        st.download_button("Descargar historial (TXT)", dfh.to_csv(index=False, sep="\t").encode("utf-8-sig"),
+                           file_name="historial_parametrizador.txt", mime="text/plain")
+        st.download_button("Descargar historial (CSV)", dfh.to_csv(index=False).encode("utf-8-sig"),
+                           file_name="historial_parametrizador.csv", mime="text/csv")

@@ -258,6 +258,10 @@ class Base:
             filas.append((c, v["desc"], "APOYO_LOGISTICO"))
         for c, v in self.paquetes.items():
             filas.append((c, v["desc"], "PAQUETE"))
+        for c, v in self.medicamentos.items():
+            filas.append((c, v.get("desc", ""), "CUMS"))
+        for c, v in self.insumos.items():
+            filas.append((c, v.get("desc", ""), "INSUMOS_DISPOSITIVOS"))
         self.desc_codigos = [f[0] for f in filas]
         self.desc_textos = [norm_texto(f[1]) for f in filas]
         self.desc_orig = [f[1] for f in filas]
