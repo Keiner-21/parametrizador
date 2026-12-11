@@ -75,17 +75,44 @@ def inyectar_estilos():
         background: linear-gradient(180deg, #091D36 0%, #0F2D52 55%, #0D3D56 100%);
         border-right: 1px solid rgba(255,255,255,0.08);
     }
-    [data-testid="stSidebar"] * { color: #E2E8F0 !important; }
-    [data-testid="stSidebar"] .stTextInput input {
-        background: rgba(255,255,255,0.09) !important;
-        border: 1px solid rgba(148,163,184,0.32) !important;
-        color: #FFFFFF !important;
+    [data-testid="stSidebar"] label,
+    [data-testid="stSidebar"] [data-testid="stMarkdownContainer"] p,
+    [data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {
+        color: #E2E8F0 !important;
+    }
+    [data-testid="stSidebar"] [data-testid="stTextInputRootElement"],
+    [data-testid="stSidebar"] [data-testid="stTextInputRootElement"] > div,
+    [data-testid="stSidebar"] [data-baseweb="input"],
+    [data-testid="stSidebar"] [data-baseweb="base-input"] {
+        background: #13355B !important;
+        background-color: #13355B !important;
+        border-color: rgba(148,163,184,0.42) !important;
         border-radius: 9px !important;
     }
+    [data-testid="stSidebar"] [data-baseweb="input"] input,
+    [data-testid="stSidebar"] .stTextInput input {
+        background: transparent !important;
+        background-color: transparent !important;
+        color: #FFFFFF !important;
+        -webkit-text-fill-color: #FFFFFF !important;
+        caret-color: #5EEAD4 !important;
+    }
+    [data-testid="stSidebar"] .stTextInput input::placeholder {
+        color: #94A3B8 !important;
+        -webkit-text-fill-color: #94A3B8 !important;
+        opacity: 1 !important;
+    }
     [data-testid="stSidebar"] [data-baseweb="select"] > div {
-        background: rgba(255,255,255,0.09) !important;
-        border: 1px solid rgba(148,163,184,0.32) !important;
+        background: #13355B !important;
+        background-color: #13355B !important;
+        border: 1px solid rgba(148,163,184,0.42) !important;
         border-radius: 9px !important;
+        color: #FFFFFF !important;
+    }
+    [data-testid="stSidebar"] [data-baseweb="select"] span,
+    [data-testid="stSidebar"] [data-baseweb="select"] svg {
+        color: #FFFFFF !important;
+        fill: #FFFFFF !important;
     }
     [data-testid="stSidebar"] hr { border-color: rgba(148,163,184,0.2) !important; }
 
