@@ -1,4 +1,4 @@
-"""Agente IA (Claude o ChatGPT) para decidir códigos dudosos y responder preguntas.
+"""Agente IA (OpenRouter, Claude o ChatGPT) para decidir códigos dudosos y responder preguntas.
 
 Regla clave: la IA SOLO puede elegir entre códigos candidatos que salen de tu base
 (así no se inventa códigos)."""
@@ -32,11 +32,28 @@ seguro de un código, dilo y sugiere cómo verificarlo en la traza o en la lista
 
 def proveedores_disponibles() -> list:
     p = []
+    if config.OPENROUTER_API_KEY:
+        p.append("OpenRouter")
     if config.ANTHROPIC_API_KEY:
         p.append("Claude")
     if config.OPENAI_API_KEY:
         p.append("ChatGPT")
     return p
+
+
+def _llamar_openai_compatible(api_key: str, model: str, sistema: str, mensajes: list,
+                              max_tokens: int, base_url: str | None = None) -> str:
+    from openai import OpenAI
+    kwargs = {"api_key": api_key}
+    if base_url:
+        kwargs["base_url"] = base_url
+    cli = OpenAI(**kwargs)
+    r = cli.chat.completions.create(
+        model=model,
+        max_tokens=max_tokens,
+        messages=[{"role": "system", "content": sistema}] + mensajes,
+    )
+    return r.choices[0].message.content or ""
 
 
 def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800) -> str:
@@ -46,12 +63,13 @@ def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800)
         r = cli.messages.create(model=config.CLAUDE_MODEL, max_tokens=max_tokens,
                                 system=sistema, messages=mensajes)
         return "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
-    if proveedor == "ChatGPT":
-        from openai import OpenAI
-        cli = OpenAI(api_key=config.OPENAI_API_KEY)
-        r = cli.chat.completions.create(model=config.OPENAI_MODEL, max_tokens=max_tokens,
-                                        messages=[{"role": "system", "content": sistema}] + mensajes)
-        return r.choices[0].message.content
+    openai_provs = {
+        "ChatGPT": (config.OPENAI_API_KEY, config.OPENAI_MODEL, None),
+        "OpenRouter": (config.OPENROUTER_API_KEY, config.OPENROUTER_MODEL, "https://openrouter.ai/api/v1"),
+    }
+    if proveedor in openai_provs:
+        api_key, model, base_url = openai_provs[proveedor]
+        return _llamar_openai_compatible(api_key, model, sistema, mensajes, max_tokens, base_url)
     raise ValueError("Proveedor de IA no configurado")
 
 

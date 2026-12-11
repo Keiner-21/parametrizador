@@ -136,7 +136,7 @@ with st.sidebar:
         proveedor = None
         st.markdown("""<div style='background:#2D2000;border:1px solid #6B4A00;border-radius:8px;
                         padding:8px 12px;font-size:.78rem;color:#FCD34D;'>
-            🔑 IA apagada<br>Agrega <code>ANTHROPIC_API_KEY</code><br>u <code>OPENAI_API_KEY</code> en <code>.env</code>
+            🔑 IA apagada<br>Agrega <code>OPENROUTER_API_KEY</code>,<br><code>ANTHROPIC_API_KEY</code> u <code>OPENAI_API_KEY</code> en <code>.env</code>
         </div>""", unsafe_allow_html=True)
 
     st.divider()
@@ -789,7 +789,7 @@ with t_invima:
 with t_chat:
     st.subheader("💬 Agente de parametrización")
     if not proveedor:
-        st.info("Configura una API key (Claude u OpenAI) en el archivo .env para usar el agente.")
+        st.info("Configura una API key (OpenRouter, Claude u OpenAI) en el archivo .env para usar el agente.")
     else:
         hist = ss.setdefault("chat", [])
         for msg in hist:
