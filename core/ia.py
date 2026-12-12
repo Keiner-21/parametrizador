@@ -41,6 +41,14 @@ def proveedores_disponibles() -> list:
     return p
 
 
+OPENROUTER_FREE_FALLBACKS = [
+    "meta/muse-ember-1.1:free",
+    "nvidia/nemotron-3.5-super-vl:free",
+    "nvidia/nemotron-3.5-lightning:free",
+    "nvidia/nemotron-3-ultra-550b-a55b:free",
+]
+
+
 def _llamar_openai_compatible(api_key: str, model: str, sistema: str, mensajes: list,
                               max_tokens: int, base_url: str | None = None) -> str:
     from openai import OpenAI
@@ -53,7 +61,28 @@ def _llamar_openai_compatible(api_key: str, model: str, sistema: str, mensajes: 
         max_tokens=max_tokens,
         messages=[{"role": "system", "content": sistema}] + mensajes,
     )
-    return r.choices[0].message.content or ""
+    return (r.choices[0].message.content or "").strip()
+
+
+def _llamar_openrouter(sistema: str, mensajes: list, max_tokens: int) -> str:
+    modelo_cfg = (config.OPENROUTER_MODEL or "meta/muse-ember-1.1:free").strip()
+    modelos = [modelo_cfg]
+    if modelo_cfg == "openrouter/free" or modelo_cfg.endswith(":free"):
+        modelos += [m for m in OPENROUTER_FREE_FALLBACKS if m not in modelos]
+    ultimo_err = None
+    # Algunos modelos gratuitos son de razonamiento y necesitan >=1200 tokens para no devolver content=None
+    toks = max(max_tokens, 1200)
+    for mid in modelos:
+        try:
+            txt = _llamar_openai_compatible(
+                config.OPENROUTER_API_KEY, mid, sistema, mensajes, toks, "https://openrouter.ai/api/v1"
+            )
+            if txt:
+                return txt
+            ultimo_err = RuntimeError(f"El modelo {mid} devolvió respuesta vacía.")
+        except Exception as e:  # noqa: BLE001
+            ultimo_err = e
+    raise RuntimeError(f"No se pudo obtener respuesta de OpenRouter: {ultimo_err}")
 
 
 def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800) -> str:
@@ -63,13 +92,10 @@ def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800)
         r = cli.messages.create(model=config.CLAUDE_MODEL, max_tokens=max_tokens,
                                 system=sistema, messages=mensajes)
         return "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
-    openai_provs = {
-        "ChatGPT": (config.OPENAI_API_KEY, config.OPENAI_MODEL, None),
-        "OpenRouter": (config.OPENROUTER_API_KEY, config.OPENROUTER_MODEL, "https://openrouter.ai/api/v1"),
-    }
-    if proveedor in openai_provs:
-        api_key, model, base_url = openai_provs[proveedor]
-        return _llamar_openai_compatible(api_key, model, sistema, mensajes, max_tokens, base_url)
+    if proveedor == "ChatGPT":
+        return _llamar_openai_compatible(config.OPENAI_API_KEY, config.OPENAI_MODEL, sistema, mensajes, max_tokens)
+    if proveedor == "OpenRouter":
+        return _llamar_openrouter(sistema, mensajes, max_tokens)
     raise ValueError("Proveedor de IA no configurado")
 
 

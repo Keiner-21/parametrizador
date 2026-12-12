@@ -76,7 +76,12 @@ with st.sidebar:
     provs = ia.proveedores_disponibles()
     if provs:
         proveedor = st.selectbox("🤖 Modelo IA", provs)
-        st.markdown(f"<span class='badge-ok'>✓ {proveedor} activo</span>", unsafe_allow_html=True)
+        modelo_lbl = config.OPENROUTER_MODEL if proveedor == "OpenRouter" else (
+            config.CLAUDE_MODEL if proveedor == "Claude" else config.OPENAI_MODEL
+        )
+        st.markdown(f"<span class='badge-ok'>✓ {proveedor} activo</span>"
+                    f"<div style='font-size:.72rem;color:#94A3B8;margin-top:4px;'>{modelo_lbl}</div>",
+                    unsafe_allow_html=True)
     else:
         proveedor = None
         st.markdown("""<div style='background:#2D2000;border:1px solid #6B4A00;border-radius:8px;
