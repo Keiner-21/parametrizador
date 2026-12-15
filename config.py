@@ -46,21 +46,34 @@ INVIMA_DATASETS = {
 INVIMA_APP_TOKEN = os.getenv("SOCRATA_APP_TOKEN", "")
 
 # ---- Inteligencia artificial (OpenRouter / NVIDIA NIM) ----
-OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
-OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta/muse-ember-1.1:free")
-NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "")
-NVIDIA_MODEL = os.getenv("NVIDIA_MODEL", "z-ai/glm-5.3-flash")
+def _get_cfg(key: str, default: str = "") -> str:
+    val = os.getenv(key, "").strip()
+    if val:
+        return val
+    try:
+        import streamlit as st
+        if key in st.secrets:
+            return str(st.secrets[key]).strip()
+    except Exception:
+        pass
+    return default
+
+
+OPENROUTER_API_KEY = _get_cfg("OPENROUTER_API_KEY", "")
+OPENROUTER_MODEL = _get_cfg("OPENROUTER_MODEL", "meta/muse-ember-1.1:free")
+NVIDIA_API_KEY = _get_cfg("NVIDIA_API_KEY", "")
+NVIDIA_MODEL = _get_cfg("NVIDIA_MODEL", "z-ai/glm-5.3-flash")
 
 
 def recargar_ia():
-    """Relee .env para reflejar cambios de claves/modelos sin reiniciar el servidor."""
+    """Relee .env y st.secrets para reflejar cambios de claves/modelos sin reiniciar."""
     global OPENROUTER_API_KEY, OPENROUTER_MODEL, NVIDIA_API_KEY, NVIDIA_MODEL
     try:
         from dotenv import load_dotenv
         load_dotenv(_ENV_PATH, override=True)
     except Exception:
         pass
-    OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
-    OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta/muse-ember-1.1:free").strip() or "meta/muse-ember-1.1:free"
-    NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "").strip()
-    NVIDIA_MODEL = os.getenv("NVIDIA_MODEL", "z-ai/glm-5.3-flash").strip() or "z-ai/glm-5.3-flash"
+    OPENROUTER_API_KEY = _get_cfg("OPENROUTER_API_KEY", "")
+    OPENROUTER_MODEL = _get_cfg("OPENROUTER_MODEL", "meta/muse-ember-1.1:free") or "meta/muse-ember-1.1:free"
+    NVIDIA_API_KEY = _get_cfg("NVIDIA_API_KEY", "")
+    NVIDIA_MODEL = _get_cfg("NVIDIA_MODEL", "z-ai/glm-5.3-flash") or "z-ai/glm-5.3-flash"
