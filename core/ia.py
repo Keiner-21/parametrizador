@@ -1,4 +1,4 @@
-"""Agente IA (OpenRouter, Claude o ChatGPT) para decidir códigos dudosos y responder preguntas.
+"""Agente IA (OpenRouter) para decidir códigos dudosos y responder preguntas.
 
 Regla clave: la IA SOLO puede elegir entre códigos candidatos que salen de tu base
 (así no se inventa códigos)."""
@@ -31,14 +31,7 @@ seguro de un código, dilo y sugiere cómo verificarlo en la traza o en la lista
 
 
 def proveedores_disponibles() -> list:
-    p = []
-    if config.OPENROUTER_API_KEY:
-        p.append("OpenRouter")
-    if config.ANTHROPIC_API_KEY:
-        p.append("Claude")
-    if config.OPENAI_API_KEY:
-        p.append("ChatGPT")
-    return p
+    return ["OpenRouter"] if config.OPENROUTER_API_KEY else []
 
 
 OPENROUTER_FREE_FALLBACKS = [
@@ -86,14 +79,6 @@ def _llamar_openrouter(sistema: str, mensajes: list, max_tokens: int) -> str:
 
 
 def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800) -> str:
-    if proveedor == "Claude":
-        import anthropic
-        cli = anthropic.Anthropic(api_key=config.ANTHROPIC_API_KEY)
-        r = cli.messages.create(model=config.CLAUDE_MODEL, max_tokens=max_tokens,
-                                system=sistema, messages=mensajes)
-        return "".join(b.text for b in r.content if getattr(b, "type", "") == "text")
-    if proveedor == "ChatGPT":
-        return _llamar_openai_compatible(config.OPENAI_API_KEY, config.OPENAI_MODEL, sistema, mensajes, max_tokens)
     if proveedor == "OpenRouter":
         return _llamar_openrouter(sistema, mensajes, max_tokens)
     raise ValueError("Proveedor de IA no configurado")
