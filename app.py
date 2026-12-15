@@ -76,14 +76,15 @@ with st.sidebar:
     provs = ia.proveedores_disponibles()
     if provs:
         proveedor = st.selectbox("🤖 Modelo IA", provs)
+        modelo_lbl = config.NVIDIA_MODEL if proveedor == "NVIDIA NIM" else config.OPENROUTER_MODEL
         st.markdown(f"<span class='badge-ok'>✓ {proveedor} activo</span>"
-                    f"<div style='font-size:.72rem;color:#94A3B8;margin-top:4px;'>{config.OPENROUTER_MODEL}</div>",
+                    f"<div style='font-size:.72rem;color:#94A3B8;margin-top:4px;'>{modelo_lbl}</div>",
                     unsafe_allow_html=True)
     else:
         proveedor = None
         st.markdown("""<div style='background:#2D2000;border:1px solid #6B4A00;border-radius:8px;
                         padding:8px 12px;font-size:.78rem;color:#FCD34D;'>
-            🔑 IA apagada<br>Agrega <code>OPENROUTER_API_KEY</code> en <code>.env</code>
+            🔑 IA apagada<br>Agrega <code>OPENROUTER_API_KEY</code> o <code>NVIDIA_API_KEY</code> en <code>.env</code>
         </div>""", unsafe_allow_html=True)
 
     st.divider()
@@ -750,7 +751,7 @@ with t_chat:
     ui.section_header("ia", "Agente de parametrización",
                       "Asistente IA entrenado para resolver códigos dudosos usando únicamente tu base oficial.")
     if not proveedor:
-        st.info("Configura `OPENROUTER_API_KEY` en el archivo `.env` para usar el agente.")
+        st.info("Configura `OPENROUTER_API_KEY` o `NVIDIA_API_KEY` en el archivo `.env` para usar el agente.")
     else:
         hist = ss.setdefault("chat", [])
         for msg in hist:

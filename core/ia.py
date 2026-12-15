@@ -1,4 +1,4 @@
-"""Agente IA (OpenRouter) para decidir códigos dudosos y responder preguntas.
+"""Agente IA (OpenRouter o NVIDIA NIM) para decidir códigos dudosos y responder preguntas.
 
 Regla clave: la IA SOLO puede elegir entre códigos candidatos que salen de tu base
 (así no se inventa códigos)."""
@@ -31,7 +31,12 @@ seguro de un código, dilo y sugiere cómo verificarlo en la traza o en la lista
 
 
 def proveedores_disponibles() -> list:
-    return ["OpenRouter"] if config.OPENROUTER_API_KEY else []
+    p = []
+    if config.OPENROUTER_API_KEY:
+        p.append("OpenRouter")
+    if config.NVIDIA_API_KEY:
+        p.append("NVIDIA NIM")
+    return p
 
 
 OPENROUTER_FREE_FALLBACKS = [
@@ -81,6 +86,15 @@ def _llamar_openrouter(sistema: str, mensajes: list, max_tokens: int) -> str:
 def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800) -> str:
     if proveedor == "OpenRouter":
         return _llamar_openrouter(sistema, mensajes, max_tokens)
+    if proveedor == "NVIDIA NIM":
+        return _llamar_openai_compatible(
+            config.NVIDIA_API_KEY,
+            config.NVIDIA_MODEL,
+            sistema,
+            mensajes,
+            max(max_tokens, 1024),
+            "https://integrate.api.nvidia.com/v1",
+        )
     raise ValueError("Proveedor de IA no configurado")
 
 
