@@ -31,12 +31,32 @@ seguro de un código, dilo y sugiere cómo verificarlo en la traza o en la lista
 
 
 def proveedores_disponibles() -> list:
+    config.recargar_ia()
     p = []
     if config.OPENROUTER_API_KEY:
         p.append("OpenRouter")
     if config.NVIDIA_API_KEY:
         p.append("NVIDIA NIM")
     return p
+
+
+def estado_agentes() -> list[dict]:
+    """Devuelve el detalle de cada agente IA configurado para mostrarlo en la UI."""
+    config.recargar_ia()
+    return [
+        {
+            "nombre": "OpenRouter",
+            "activo": bool(config.OPENROUTER_API_KEY),
+            "modelo": config.OPENROUTER_MODEL,
+            "descripcion": "Enrutador gratuito con respaldo automático entre modelos :free.",
+        },
+        {
+            "nombre": "NVIDIA NIM",
+            "activo": bool(config.NVIDIA_API_KEY),
+            "modelo": config.NVIDIA_MODEL,
+            "descripcion": "Inferencia directa en NVIDIA NIM (GLM-5.3 Flash).",
+        },
+    ]
 
 
 OPENROUTER_FREE_FALLBACKS = [
@@ -62,8 +82,8 @@ def _llamar_openai_compatible(api_key: str, model: str, sistema: str, mensajes: 
     return (r.choices[0].message.content or "").strip()
 
 
-def _llamar_openrouter(sistema: str, mensajes: list, max_tokens: int) -> str:
-    modelo_cfg = (config.OPENROUTER_MODEL or "meta/muse-ember-1.1:free").strip()
+def _llamar_openrouter(sistema: str, mensajes: list, max_tokens: int, modelo: str | None = None) -> str:
+    modelo_cfg = (modelo or config.OPENROUTER_MODEL or "meta/muse-ember-1.1:free").strip()
     modelos = [modelo_cfg]
     if modelo_cfg == "openrouter/free" or modelo_cfg.endswith(":free"):
         modelos += [m for m in OPENROUTER_FREE_FALLBACKS if m not in modelos]
@@ -83,13 +103,14 @@ def _llamar_openrouter(sistema: str, mensajes: list, max_tokens: int) -> str:
     raise RuntimeError(f"No se pudo obtener respuesta de OpenRouter: {ultimo_err}")
 
 
-def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800) -> str:
+def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800, modelo: str | None = None) -> str:
+    config.recargar_ia()
     if proveedor == "OpenRouter":
-        return _llamar_openrouter(sistema, mensajes, max_tokens)
+        return _llamar_openrouter(sistema, mensajes, max_tokens, modelo)
     if proveedor == "NVIDIA NIM":
         return _llamar_openai_compatible(
             config.NVIDIA_API_KEY,
-            config.NVIDIA_MODEL,
+            modelo or config.NVIDIA_MODEL,
             sistema,
             mensajes,
             max(max_tokens, 1024),
@@ -98,12 +119,12 @@ def _llamar(proveedor: str, sistema: str, mensajes: list, max_tokens: int = 800)
     raise ValueError("Proveedor de IA no configurado")
 
 
-def decidir_codigo(proveedor: str, codigo_anexo: str, descripcion: str, candidatos: list) -> dict:
+def decidir_codigo(proveedor: str, codigo_anexo: str, descripcion: str, candidatos: list, modelo: str | None = None) -> dict:
     """candidatos: [(codigo, descripcion, tipo, puntaje)]"""
     lista = "\n".join(f"- {c[0]} | {c[2]} | {c[1]}" for c in candidatos)
     msg = (f"Ítem del prestador:\n  código: {codigo_anexo or '(sin código)'}\n  descripción: {descripcion}\n\n"
            f"Candidatos:\n{lista}\n\nResponde solo el JSON.")
-    txt = _llamar(proveedor, PROMPT_SISTEMA, [{"role": "user", "content": msg}], 400)
+    txt = _llamar(proveedor, PROMPT_SISTEMA, [{"role": "user", "content": msg}], 400, modelo)
     m = re.search(r"\{.*\}", txt or "", re.S)
     try:
         d = json.loads(m.group(0)) if m else {}
@@ -117,6 +138,6 @@ def decidir_codigo(proveedor: str, codigo_anexo: str, descripcion: str, candidat
             "razon": d.get("razon", txt[:300] if txt else "")}
 
 
-def chatear(proveedor: str, historial: list, contexto: str = "") -> str:
+def chatear(proveedor: str, historial: list, contexto: str = "", modelo: str | None = None) -> str:
     sistema = PROMPT_CHAT + (f"\n\nContexto del análisis actual:\n{contexto[:15000]}" if contexto else "")
-    return _llamar(proveedor, sistema, historial, 1200)
+    return _llamar(proveedor, sistema, historial, 1200, modelo)

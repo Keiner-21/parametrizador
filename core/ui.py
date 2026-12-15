@@ -109,9 +109,10 @@ def inyectar_estilos():
         border-radius: 9px !important;
         color: #FFFFFF !important;
     }
-    [data-testid="stSidebar"] [data-baseweb="select"] span,
-    [data-testid="stSidebar"] [data-baseweb="select"] svg {
+    [data-testid="stSidebar"] [data-baseweb="select"] * {
         color: #FFFFFF !important;
+    }
+    [data-testid="stSidebar"] [data-baseweb="select"] svg {
         fill: #FFFFFF !important;
     }
     [data-testid="stSidebar"] hr { border-color: rgba(148,163,184,0.2) !important; }
@@ -456,6 +457,30 @@ def render_figuras_parametrizacion(analisis_df: pd.DataFrame, cmp_df: pd.DataFra
                 tooltip=["ESTADO:N", "ITEMS:Q"],
             ).properties(title="Estado de códigos homologados")
         st.altair_chart(_estilar_chart(ch2, 250), width="stretch")
+
+
+def render_agente_cards(agentes: list[dict], activo: str | None):
+    """Muestra tarjetas visuales con el estado y modelo de cada agente IA."""
+    cols = st.columns(max(len(agentes), 1))
+    for col, ag in zip(cols, agentes):
+        es_activo = ag["nombre"] == activo
+        borde = "#0D9488" if es_activo else "#E2E8F0"
+        bg = "linear-gradient(135deg,#F0FDFA,#FFFFFF)" if es_activo else "#FFFFFF"
+        if ag["activo"]:
+            badge = "<span class='badge-ok'>✓ Activo</span>" if es_activo else "<span class='badge-info'>Disponible</span>"
+        else:
+            badge = "<span class='badge-warn'>Sin clave en .env</span>"
+        col.markdown(
+            f"""<div class="card" style="border:1.5px solid {borde};background:{bg};margin-bottom:8px;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                    <span class="card-title" style="margin:0;">🤖 {ag['nombre']}</span>
+                    {badge}
+                </div>
+                <div class="card-row"><span>Modelo:</span> <code>{ag['modelo']}</code></div>
+                <div style="font-size:.8rem;color:#64748B;margin-top:4px;">{ag['descripcion']}</div>
+            </div>""",
+            unsafe_allow_html=True,
+        )
 
 
 def render_figuras_glosas(por_causa: pd.DataFrame):

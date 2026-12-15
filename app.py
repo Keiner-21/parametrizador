@@ -75,7 +75,9 @@ with st.sidebar:
     # IA
     provs = ia.proveedores_disponibles()
     if provs:
-        proveedor = st.selectbox("🤖 Modelo IA", provs)
+        if ss.get("ia_proveedor") not in provs:
+            ss.ia_proveedor = provs[0]
+        proveedor = st.selectbox("🤖 Modelo IA", provs, key="ia_proveedor")
         modelo_lbl = config.NVIDIA_MODEL if proveedor == "NVIDIA NIM" else config.OPENROUTER_MODEL
         st.markdown(f"<span class='badge-ok'>✓ {proveedor} activo</span>"
                     f"<div style='font-size:.72rem;color:#94A3B8;margin-top:4px;'>{modelo_lbl}</div>",
@@ -750,25 +752,63 @@ with t_invima:
 with t_chat:
     ui.section_header("ia", "Agente de parametrización",
                       "Asistente IA entrenado para resolver códigos dudosos usando únicamente tu base oficial.")
+    agentes_info = ia.estado_agentes()
+    ui.render_agente_cards(agentes_info, proveedor)
+
     if not proveedor:
-        st.info("Configura `OPENROUTER_API_KEY` o `NVIDIA_API_KEY` en el archivo `.env` para usar el agente.")
+        st.warning("Configura `OPENROUTER_API_KEY` o `NVIDIA_API_KEY` en el archivo `.env` para activar un agente.")
     else:
+        c_ag, c_mod, c_clr = st.columns([1.4, 2.2, 0.9])
+        def _sync_prov_tab():
+            ss.ia_proveedor = ss.ia_proveedor_tab
+        c_ag.selectbox("Agente activo", provs, index=provs.index(proveedor),
+                       key="ia_proveedor_tab", on_change=_sync_prov_tab)
+        mod_def = config.NVIDIA_MODEL if proveedor == "NVIDIA NIM" else config.OPENROUTER_MODEL
+        modelo_activo = c_mod.text_input("Modelo", value=mod_def, key=f"modelo_tab_{proveedor}")
+        c_clr.markdown("<div style='height:27px'></div>", unsafe_allow_html=True)
+        if c_clr.button("🧹 Limpiar chat", width="stretch"):
+            ss.chat = []
+            st.rerun()
+
         hist = ss.setdefault("chat", [])
-        for msg in hist:
-            with st.chat_message(msg["role"]):
-                st.markdown(msg["content"])
-        pregunta = st.chat_input("Pregunta sobre el anexo, el cruce o un código…")
+        if ss.get("contexto_ia"):
+            st.caption("✓ Contexto del análisis actual cargado para responder sobre tu anexo / cruce HAM.")
+        else:
+            st.caption("Tip: procesa un anexo en ⚙️ Parametrizar para que el agente conozca tu cruce actual.")
+
+        q1, q2, q3 = st.columns(3)
+        pregunta_rapida = None
+        if q1.button("📋 ¿Cómo interpreto el cruce HAM?", width="stretch"):
+            pregunta_rapida = "Explícame de forma sencilla qué significan OK, PARAMETRIZAR, ACTUALIZAR TARIFA y ELIMINAR en el cruce HAM."
+        if q2.button("🔍 ¿Qué hago con códigos eliminados?", width="stretch"):
+            pregunta_rapida = "¿Cómo debo revisar un código que aparece eliminado o desagregado en la CUPS 2026?"
+        if q3.button("🩺 Resumir mi análisis actual", width="stretch"):
+            pregunta_rapida = "Resume los hallazgos principales del análisis actual y qué debería revisar primero."
+
+        if hist:
+            with st.container(height=360):
+                for msg in hist:
+                    with st.chat_message(msg["role"]):
+                        st.markdown(msg["content"])
+        else:
+            st.info(f"Agente **{proveedor}** (`{modelo_activo}`) listo. Escribe una pregunta o usa los botones rápidos.")
+
+        with st.form("form_chat_ia", clear_on_submit=True):
+            fc1, fc2 = st.columns([5, 1])
+            pregunta_txt = fc1.text_input("Pregunta", placeholder="Pregunta sobre el anexo, el cruce HAM o un código CUPS…",
+                                         label_visibility="collapsed")
+            enviar = fc2.form_submit_button("Enviar", type="primary", width="stretch")
+
+        pregunta = pregunta_rapida or (pregunta_txt.strip() if enviar and pregunta_txt.strip() else None)
         if pregunta:
             hist.append({"role": "user", "content": pregunta})
-            with st.chat_message("user"):
-                st.markdown(pregunta)
-            with st.chat_message("assistant"):
+            with st.spinner(f"Consultando a {proveedor} ({modelo_activo})…"):
                 try:
-                    resp = ia.chatear(proveedor, hist, ss.get("contexto_ia", ""))
+                    resp = ia.chatear(proveedor, hist, ss.get("contexto_ia", ""), modelo=modelo_activo)
                 except Exception as e:  # noqa: BLE001
                     resp = f"Error con la IA: {e}"
-                st.markdown(resp)
             hist.append({"role": "assistant", "content": resp})
+            st.rerun()
 
 # ================================ HISTORIAL ================================
 with t_hist:

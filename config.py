@@ -4,9 +4,10 @@ from pathlib import Path
 
 try:  # carga variables del archivo .env si existe
     from dotenv import load_dotenv
-    load_dotenv(Path(__file__).resolve().parent / ".env")
+    _ENV_PATH = Path(__file__).resolve().parent / ".env"
+    load_dotenv(_ENV_PATH, override=True)
 except Exception:
-    pass
+    _ENV_PATH = Path(__file__).resolve().parent / ".env"
 
 BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
@@ -49,3 +50,17 @@ OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "")
 OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta/muse-ember-1.1:free")
 NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "")
 NVIDIA_MODEL = os.getenv("NVIDIA_MODEL", "z-ai/glm-5.3-flash")
+
+
+def recargar_ia():
+    """Relee .env para reflejar cambios de claves/modelos sin reiniciar el servidor."""
+    global OPENROUTER_API_KEY, OPENROUTER_MODEL, NVIDIA_API_KEY, NVIDIA_MODEL
+    try:
+        from dotenv import load_dotenv
+        load_dotenv(_ENV_PATH, override=True)
+    except Exception:
+        pass
+    OPENROUTER_API_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
+    OPENROUTER_MODEL = os.getenv("OPENROUTER_MODEL", "meta/muse-ember-1.1:free").strip() or "meta/muse-ember-1.1:free"
+    NVIDIA_API_KEY = os.getenv("NVIDIA_API_KEY", "").strip()
+    NVIDIA_MODEL = os.getenv("NVIDIA_MODEL", "z-ai/glm-5.3-flash").strip() or "z-ai/glm-5.3-flash"
