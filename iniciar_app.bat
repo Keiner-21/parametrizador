@@ -1,6 +1,6 @@
 @echo off
 title Parametrizador - Streamlit Server
-cd /d "D:\parametrizador\parametrizador"
+cd /d "%~dp0"
 echo ===================================================
 echo           INICIANDO PARAMETRIZADOR
 echo ===================================================

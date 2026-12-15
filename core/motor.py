@@ -114,7 +114,7 @@ def analizar(base, items: pd.DataFrame, equivalencias: dict = None) -> pd.DataFr
         if sim is not None and sim < 60 and r.get("codigo_vigente"):
             obs.append(f"Descripcion poco parecida a HAM ({sim}%)")
             revisar = True
-        if "Posible subc��digo" in r.get("detalle", ""):
+        if "Posible subcódigo" in r.get("detalle", ""):
             revisar = True
         cod_n = norm_codigo(cod)
         filas.append({
