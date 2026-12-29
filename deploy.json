@@ -1,0 +1,10 @@
+{
+    "directories": [
+        "data/base_cache",
+        "data/volumen",
+        "data/reportes",
+        "salidas",
+        "salidas/exportaciones"
+    ],
+    "environment": {}
+}

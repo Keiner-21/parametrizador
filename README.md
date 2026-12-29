@@ -69,6 +69,7 @@ En Windows también puedes hacer doble clic en **iniciar.bat**. Se abre en el na
 | **⚠️ Glosas** | Causa de cada glosa y a quién le toca |
 | **🔎 Buscador** | Por código (cualquier año → vigente) o por descripción, y subcódigos de un código |
 | **💊 INVIMA** / **💬 Agente IA** | Consultas y ayuda |
+| **🩺 Diagnóstico** | Registro de errores/avisos, **reparación automática** de anexos y descarga de la traza para soporte |
 
 **Qué hace al procesar** (exactamente tu ejercicio):
 1. Busca el **código vigente** de cada ítem (si cambió, pone el homólogo; si no hay código, lo busca por descripción).
@@ -106,6 +107,44 @@ core/ia.py          Agente Claude / ChatGPT
 core/invima.py      Consulta CUM en datos abiertos del INVIMA
 PROMPTS.md          Prompts para Claude Code y para el chat
 ```
+
+## Procesamiento de alto volumen y diagnóstico
+
+A partir de esta versión la app soporta hasta **5.000.000 de tecnologías** por anexo sin cargar todo en RAM:
+
+- **Lectura por bloques** (`core/anexo.py`): `abrir_anexo`, `iterar_filas_crudas`, `iterar_tabla_cruda`, `inspeccionar` e `iterar_items`. Sanea encabezados (BOM, tildes, espacios), detecta la fila de encabezado y conserva el número de fila original (`FILA`) en cada bloque.
+- **Modo alto volumen** a partir de `UMBRAL_VOLUMEN = 100_000` ítems (`config.py`): `procesar_volumen` persiste el análisis en parquet por bloques de `CHUNK_TECNOLOGIAS = 50_000` dentro de `data/volumen`, muestra una vista acotada (`MAX_FILAS_VISTA = 2_000`) y permite descargar el **17.ANEX completo** y los CSV de modificados/cruce HAM sin abrir el editor manual.
+- **Exportación escalable** (`core/motor.py`): `exportar_excel` usa `openpyxl` en modo `write_only`, divide automáticamente las hojas `Tecnologías_` y `ANALISIS` cuando superan `LIMITE_FILAS_HOJA_EXCEL = 1_048_576` filas y aplica formatos/validaciones solo sobre las primeras `MAX_FILAS_ESTILO_EXCEL = 5_000` filas.
+- **Cruce HAM por bloques** (`core/ham.py`): `iterar_comparacion_ham` y `resumir_comparativo_iter` evitan materializar la comparación completa en memoria.
+- **Diagnóstico persistente** (`core/diagnostico.py`): registra errores y avisos en `data/diagnostico.jsonl` / `data/diagnostico.log` (sin secretos), ofrece **Reparar automáticamente** y permite descargar el informe desde la pestaña **🩺 Diagnóstico**.
+
+No se agregaron dependencias de Python: se usan `pandas`, `pyarrow` y `openpyxl` ya incluidos en `requirements.txt`.
+
+## Despliegue automático (AJMC Corporation / actualizador V2.0)
+
+Cada actualización publicada en `main` debe ser compatible con el servidor de despliegue automático sin intervención manual:
+
+- Servidor: Kali Linux, `/var/www/ajmc/parametrica`, `https://parametrica.ajmc.dev`, servicio `parametrica.service` (Streamlit en puerto interno `8502`, Apache/Cloudflare Tunnel en `18083`) y actualizador `parametrica-auto.service` cada 5 minutos, ejecutado por `parametrica-svc`.
+- **No modificar** puertos, dominio, Apache, Cloudflare ni servicios systemd existentes.
+- **No sobrescribir** `.env`, el libro maestro `data/LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx`, `data/base_cache/` ni los datos locales del servidor.
+- Toda carpeta de escritura debe estar dentro de `data/` o `salidas/` y declararse en `deploy.json` en la raíz del repositorio, con la estructura exclusiva:
+
+```json
+{
+    "directories": [
+        "data/base_cache",
+        "data/volumen",
+        "data/reportes",
+        "salidas",
+        "salidas/exportaciones"
+    ],
+    "environment": {}
+}
+```
+
+- Las claves de API se referencian **solo por el nombre del secreto** almacenado en `/etc/parametrica-auto/secrets.json` (nunca valores literales en GitHub). Esta versión no introduce nuevas variables de entorno, por lo que `environment` queda vacío.
+- Requisitos de instalación sin cambios: Python 3.10+ y `pip install -r requirements.txt`. `config.py` crea automáticamente `data/`, `data/base_cache`, `data/volumen` y `salidas/` al iniciar.
+- **Migración especial**: ninguna. El actualizador V2.0 solo debe asegurar la creación de `data/volumen` con propiedad de `parametrica-svc`; no requiere reinicio manual ni cambios de configuración del servicio.
 
 ## Limitaciones conocidas
 
