@@ -48,6 +48,7 @@ _ICONS = {
     "ia": '<rect x="4" y="6" width="16" height="12" rx="3" stroke="currentColor" stroke-width="1.75"/><path d="M9 12h.01M15 12h.01M9.5 15.5h5M12 3v3" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
     "historial": '<circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.75"/><path d="M12 7.5V12l3 2" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>',
     "modificados": '<path d="M4 7h16M4 12h10M4 17h7" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/><path d="M16 14l2 2 4-4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
+    "diagnostico": '<path d="M3 12h4l3-7 4 14 3-7h4" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
 }
 
 

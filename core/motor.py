@@ -7,7 +7,7 @@ from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
-from rapidfuzz import fuzz, process
+from rapidfuzz import fuzz
 
 import config
 from config import COLUMNAS_17ANEX, LISTA_TIPOS, LISTA_CONT_OTROSI, LISTA_REFERENTES, TOLERANCIA_TARIFA
@@ -374,6 +374,8 @@ def exportar_excel_bloques(tecnologias_iter, analisis_iter, resumen: dict,
     for nombre, bloque in _dividir_en_hojas(tecnologias_iter, "Tecnologías_"):
         ws = crear_hoja(nombre, COLUMNAS_17ANEX, con_validaciones=True) if nombre not in info else info[nombre]["ws"]
         escribir(ws, nombre, COLUMNAS_17ANEX, bloque, fills="tec")
+    if "Tecnologías_" not in info:
+        crear_hoja("Tecnologías_", COLUMNAS_17ANEX, con_validaciones=True)
 
     crear_hoja("Hoja1", ["A", "B", "C"])
     ws_listas = info["Hoja1"]["ws"]
@@ -385,6 +387,8 @@ def exportar_excel_bloques(tecnologias_iter, analisis_iter, resumen: dict,
     for nombre, bloque in _dividir_en_hojas(analisis_iter, "ANALISIS"):
         ws = crear_hoja(nombre, COLS_ANALISIS) if nombre not in info else info[nombre]["ws"]
         escribir(ws, nombre, COLS_ANALISIS, bloque, fills="ana")
+    if "ANALISIS" not in info:
+        crear_hoja("ANALISIS", COLS_ANALISIS)
 
     crear_hoja("RESUMEN", ["INDICADOR", "VALOR"])
     for k, v in (resumen or {}).items():

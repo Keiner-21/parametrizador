@@ -5,7 +5,7 @@ import pandas as pd
 
 from core.anexo import leer_libro, detectar_encabezado, tabla_con_encabezado
 from core.homologar import resolver_codigo
-from core.utils import texto, norm_codigo, norm_texto, parse_pesos, redondear, contratos_en_texto
+from core.utils import texto, norm_codigo, parse_pesos, redondear, contratos_en_texto
 
 # Causas (de la más útil a la menos)
 C_VARIAS = "FACTURÓ VARIAS SESIONES EN UNA SOLA UNIDAD"
@@ -81,7 +81,6 @@ def clasificar(base, glosas: pd.DataFrame, analisis: pd.DataFrame, idx_ham: dict
         res = cache[cod]
         vig = (res.get("codigo_vigente") or "").upper()
         t_ham = idx_ham.get((con, cod))
-        t_ham_vig = idx_ham.get((con, vig)) if vig else None
         t_anexo = anexo.get(cod) or anexo.get(vig) or set()
         t_ref = t_ham if t_ham is not None else (min(t_anexo) if t_anexo else parse_pesos(r.tarifa_cliente))
         causa, veces = C_SIN_DATO, None

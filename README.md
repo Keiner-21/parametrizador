@@ -29,7 +29,7 @@ App web local que hace el mismo ejercicio que haces en Excel:
 
    Descargas el archivo **ANALISIS_GLOSAS_{NIT}.xlsx**, con un resumen, el detalle por código y el detalle por factura.
 7. Genera el **17.ANEX_{NIT}_{NOMBRE}.xlsx**, con la hoja `Tecnologías_` igual a tu plantilla, más las hojas `ANALISIS` y `RESUMEN`.
-8. Extras: consulta de CUMS en **INVIMA** (datos.gov.co) y un **agente IA** (Claude o ChatGPT) que decide los casos dudosos. Solo puede elegir códigos que existen en tu base, así no se inventa nada.
+8. Extras: consulta de CUMS en **INVIMA** (datos.gov.co), historial de acciones, vista de **Modificados** en pantalla completa (con descarga `.xlsx`/`.csv`) y un **agente IA** (**OpenRouter** o **NVIDIA NIM**) que decide los casos dudosos. Solo puede elegir códigos que existen en tu base, así no se inventa nada.
 
 Probado con tus anexos: **ONCOFEM** salió idéntico a tu 17.ANEX (44/44 CUMPLE). En **UNIDAD SAN FELIPE** acertó 5 de 6 ítems, y el sexto lo dejó marcado para revisar.
 
@@ -51,7 +51,7 @@ pip install -r requirements.txt
 
 Copia tu `LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx` dentro de la carpeta `data/`.
 
-(Opcional) Copia `.env.example` como `.env` y pon tu API key de Claude u OpenAI.
+(Opcional) Copia `.env.example` como `.env` y pon tu API key de **OpenRouter** (`OPENROUTER_API_KEY`) o **NVIDIA NIM** (`NVIDIA_API_KEY`). En servidores también puedes configurarlas mediante variables de entorno o `st.secrets`.
 
 ## Uso
 
@@ -68,7 +68,8 @@ En Windows también puedes hacer doble clic en **iniciar.bat**. Se abre en el na
 | **⚙️ Parametrizar** | Paso 1 anexo → Paso 2 servicios por contrato HAM → Paso 3 prestador y contratos → Paso 4 procesar |
 | **⚠️ Glosas** | Causa de cada glosa y a quién le toca |
 | **🔎 Buscador** | Por código (cualquier año → vigente) o por descripción, y subcódigos de un código |
-| **💊 INVIMA** / **💬 Agente IA** | Consultas y ayuda |
+| **💊 INVIMA** / **🤖 Agente IA** | Consultas INVIMA en vivo y asistente IA (OpenRouter / NVIDIA NIM) |
+| **🕘 Historial** | Bitácora local de anexos procesados y descargas TXT/CSV |
 | **🩺 Diagnóstico** | Registro de errores/avisos, **reparación automática** de anexos y descarga de la traza para soporte |
 
 **Qué hace al procesar** (exactamente tu ejercicio):
@@ -93,19 +94,23 @@ Si corriges un código a mano, presiona **"Guardar mis correcciones como equival
 ## Estructura
 
 ```
-app.py              Interfaz web
-config.py           Configuración (columnas del 17.ANEX, umbrales, claves)
-core/base.py        Lee el LIBRO GENERAL y crea la base rápida (data/base_cache)
-core/homologar.py   Reglas de vigencia, homologación, subcódigos y búsqueda por descripción
-core/anexo.py       Lee anexos de cualquier formato y detecta columnas
-core/ham.py         Lee el reporte HAM y compara anexo vs HAM
-core/glosas.py      Clasifica las glosas por causa y responsable
-core/contratos.py   Busca contratos en la matriz y detecta otrosí
-core/equivalencias.py  Recuerda tus correcciones (data/equivalencias.csv)
-core/motor.py       Cruce, armado del 17.ANEX y exportación a Excel
-core/ia.py          Agente Claude / ChatGPT
-core/invima.py      Consulta CUM en datos abiertos del INVIMA
-PROMPTS.md          Prompts para Claude Code y para el chat
+app.py                  Interfaz web (incluye vista Modificados y modo pantalla completa)
+config.py               Configuración (columnas del 17.ANEX, umbrales, recarga .env/secrets)
+core/base.py            Lee el LIBRO GENERAL y crea la base rápida (data/base_cache)
+core/homologar.py       Reglas de vigencia, homologación, subcódigos y búsqueda por descripción
+core/anexo.py           Lee anexos por bloques y sanea encabezados/columnas
+core/ham.py             Lee el reporte HAM y compara anexo vs HAM (incluye cruce por bloques)
+core/glosas.py          Clasifica las glosas por causa y responsable
+core/contratos.py       Busca contratos en la matriz y detecta otrosí
+core/equivalencias.py   Recuerda tus correcciones (data/equivalencias.csv)
+core/historial.py       Registra historial local de acciones (data/historial.jsonl)
+core/diagnostico.py     Diagnóstico persistente y auto-reparación
+core/motor.py           Cruce, modificados, armado del 17.ANEX y exportación a Excel
+core/ia.py              Agente IA (OpenRouter con respaldo :free y NVIDIA NIM)
+core/invima.py          Consulta CUM en datos abiertos del INVIMA
+core/ui.py              Sistema visual minimalista, logo SVG y gráficos Altair
+tests/                  Pruebas automatizadas con pytest
+PROMPTS.md              Prompts para Claude Code y para el chat
 ```
 
 ## Procesamiento de alto volumen y diagnóstico
@@ -142,9 +147,18 @@ Cada actualización publicada en `main` debe ser compatible con el servidor de d
 }
 ```
 
-- Las claves de API se referencian **solo por el nombre del secreto** almacenado en `/etc/parametrica-auto/secrets.json` (nunca valores literales en GitHub). Esta versión no introduce nuevas variables de entorno, por lo que `environment` queda vacío.
+- Las claves de API se referencian **solo por el nombre del secreto** almacenado en `/etc/parametrica-auto/secrets.json` (o variables de entorno / `.env` local / `st.secrets`), **nunca** con valores literales en GitHub.
 - Requisitos de instalación sin cambios: Python 3.10+ y `pip install -r requirements.txt`. `config.py` crea automáticamente `data/`, `data/base_cache`, `data/volumen` y `salidas/` al iniciar.
-- **Migración especial**: ninguna. El actualizador V2.0 solo debe asegurar la creación de `data/volumen` con propiedad de `parametrica-svc`; no requiere reinicio manual ni cambios de configuración del servicio.
+- **Migración e impacto de archivos retirados del control de versiones**:
+  - Se retiraron del seguimiento de Git (`git rm --cached`, sin borrar copias locales en este equipo) los siguientes archivos sensibles o de caché local:
+    - `.env` (credenciales reales locales).
+    - `data/base_cache/apoyos.parquet`, `contratos.parquet`, `insumos.parquet`, `medicamentos.parquet`, `meta.json`, `paquetes.parquet`, `servicios.parquet`, `subcodigos.parquet`, `traza.parquet` y `traza_min.parquet` (caché local e información contractual privada).
+  - **Efecto al sincronizar (`git pull`) en servidores existentes**: dado que esos archivos estaban versionados en commits anteriores de `main`, cuando el actualizador V2.0 o un `git pull` descargue esta actualización, Git eliminará `.env` y `data/base_cache/*` del árbol de trabajo del servidor si provenían del repositorio.
+  - **Acción requerida en el servidor**:
+    1. Respaldar previamente `.env` y `data/base_cache/` fuera de la carpeta del repositorio (o restaurarlos tras el `pull` con propietario `parametrica-svc`), o reconstruir la caché desde **📚 Bases de búsqueda** con `data/LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx`.
+    2. Asegurar la existencia de los directorios declarados en `deploy.json` (`data/base_cache`, `data/volumen`, `data/reportes`, `salidas`, `salidas/exportaciones`).
+    3. **Seguridad**: revocar y reemplazar en OpenRouter, NVIDIA NIM y OpenAI las claves API que quedaron expuestas en commits anteriores del historial.
+    4. No se reescribió el historial de Git ni se ejecutó `force-push`, para mantener la sincronización lineal de `parametrica-auto.service`.
 
 ## Limitaciones conocidas
 

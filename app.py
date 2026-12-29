@@ -18,7 +18,7 @@ from core import equivalencias as EQ
 from core import glosas as G
 from core import historial as H
 from core import ia, invima, ui
-from core.anexo import leer_libro, elegir_hoja, detectar_encabezado, tabla_con_encabezado, sugerir_columnas, extraer_items
+from core.anexo import extraer_items
 from core.ham import (leer_reporte_ham, sugerir_columnas_ham, tabla_ham, indice_ham, comparar_anexo_vs_ham,
                       aplicar_codigos_ham, iterar_comparacion_ham)
 from core.homologar import resolver_codigo, revisar_subcodigo, buscar_por_descripcion
@@ -308,7 +308,7 @@ with t_param:
                     hojas_rep, rep = D.reparar_archivo_anexo(arch)
                     crudo = pd.concat(list(hojas_rep.values()), ignore_index=True)
                     buf_rep = BytesIO(crudo.to_csv(index=False, header=False).encode("utf-8-sig"))
-                    desc_anexo = AX.abrir_anexo(buf_rep, nombre=arch.name)
+                    desc_anexo = AX.abrir_anexo(buf_rep, nombre=f"{Path(arch.name).stem}.csv")
                     D.registrar("Abrir anexo", None, nivel="AVISO", reparacion=rep,
                                 contexto={"archivo": arch.name, "hojas": list(hojas_rep)})
                     st.warning(f"🔧 Reparación aplicada: {rep}")
@@ -333,7 +333,8 @@ with t_param:
                     raise _Salir()
                 ss.info_anexo = info
         info = ss.info_anexo
-        fila_enc = c2.number_input("Fila de encabezados (0 = primera)", 0, 10000, int(info["fila_enc"]))
+        fila_enc = c2.number_input("Fila de encabezados (0 = primera)", 0, 10000, int(info["fila_enc"]),
+                                   key=f"fila_enc_{arch.name}_{hoja}")
         if fila_enc != int(info["fila_enc"]):
             with st.spinner("Releyendo encabezados…"):
                 try:
@@ -474,13 +475,12 @@ with t_param:
                         H.agregar(ss.get("usuario"), "Procesar anexo (alto volumen)",
                                   f"{arch.name} | NIT {nit} | items={meta['filas']} | contratos={','.join(contratos_cruce[:3])}")
                     else:
-                        bloques_items = AX.iterar_items(desc["archivo"], desc["tipo"], hoja, int(fila_enc),
-                                                        columnas, col_cod_e, col_des_e, col_tar_e,
-                                                        chunk_size=config.CHUNK_TECNOLOGIAS,
-                                                        max_items=config.CAPACIDAD_MAX_TECNOLOGIAS)
-                        items_full = pd.concat(list(bloques_items), ignore_index=True) if not volumen else items
-                        if items_full.empty:
-                            items_full = pd.DataFrame(columns=["FILA", "CODIGO_ANEXO", "DESCRIPCION_ANEXO", "TARIFA_ANEXO"])
+                        bloques_items = list(AX.iterar_items(desc["archivo"], desc["tipo"], hoja, int(fila_enc),
+                                                             columnas, col_cod_e, col_des_e, col_tar_e,
+                                                             chunk_size=config.CHUNK_TECNOLOGIAS,
+                                                             max_items=config.CAPACIDAD_MAX_TECNOLOGIAS))
+                        items_full = (pd.concat(bloques_items, ignore_index=True) if bloques_items
+                                      else pd.DataFrame(columns=["FILA", "CODIGO_ANEXO", "DESCRIPCION_ANEXO", "TARIFA_ANEXO"]))
                         A = analizar(B, items_full, EQ.indice(nit))
                         CMP = None
                         if TH is not None and len(TH) and contratos_cruce:
@@ -519,18 +519,21 @@ with t_param:
                        f"para anexos menores a {config.UMBRAL_VOLUMEN:,} ítems.".replace(",", "."))
             c_gen, c_x, c_csv = st.columns(3)
             if c_gen.button("📦 Generar 17.ANEX completo", type="primary", width="stretch"):
-                with st.spinner("Generando 17.ANEX por bloques…"):
-                    try:
-                        idx_ham = indice_ham(TH) if TH is not None else None
-                        tec_iter = armar_17anex_bloques(iterar_analisis_volumen(VM), nit, nombre,
-                                                        contratos or ss.get("contratos_cruce") or [],
-                                                        cont_otrosi, referente, idx_ham)
-                        R = resumen_volumen(VM, nit, nombre, contratos or ss.get("contratos_cruce") or [], cmp_cnt)
-                        cmp_iter = (pd.read_parquet(p) for p in cmp_files) if cmp_files else None
-                        ss.volumen_xlsx = exportar_excel_bloques(tec_iter, iterar_analisis_volumen(VM),
-                                                                R, cmp_iter, CI_sel)
-                    except Exception as e:  # noqa: BLE001
-                        D.notificar("Generar 17.ANEX (alto volumen)", e)
+                contratos_eff = contratos or ss.get("contratos_cruce") or []
+                if not contratos_eff or not nit:
+                    st.warning("Faltan el NIT o los contratos (Paso 3).")
+                else:
+                    with st.spinner("Generando 17.ANEX por bloques…"):
+                        try:
+                            idx_ham = indice_ham(TH) if TH is not None else None
+                            tec_iter = armar_17anex_bloques(iterar_analisis_volumen(VM), nit, nombre,
+                                                            contratos_eff, cont_otrosi, referente, idx_ham)
+                            R = resumen_volumen(VM, nit, nombre, contratos_eff, cmp_cnt)
+                            cmp_iter = (pd.read_parquet(p) for p in cmp_files) if cmp_files else None
+                            ss.volumen_xlsx = exportar_excel_bloques(tec_iter, iterar_analisis_volumen(VM),
+                                                                     R, cmp_iter, CI_sel)
+                        except Exception as e:  # noqa: BLE001
+                            D.notificar("Generar 17.ANEX (alto volumen)", e)
             if ss.get("volumen_xlsx"):
                 c_x.download_button("⬇️ Descargar 17.ANEX", ss.volumen_xlsx,
                                     file_name=nombre_salida(nit, nombre), mime=XLSX,
@@ -997,7 +1000,7 @@ with t_invima:
                     consec     = f.get("consecutivocum", "")
                     cum_full   = f"{exp}-{consec}" if exp and consec else exp
 
-                    badge = (f"<span class='badge-ok'>VIGENTE</span>" if "VIGENTE" in str(estado_cum).upper()
+                    badge = ("<span class='badge-ok'>VIGENTE</span>" if "VIGENTE" in str(estado_cum).upper()
                              else f"<span class='badge-err'>{estado_cum}</span>")
                     st.markdown(f"""
                     <div class='card'>
@@ -1013,7 +1016,7 @@ with t_invima:
                     estado_d    = f.get("estado", "")
                     vence_d     = str(f.get("fechavencimientors", ""))[:10]
                     titular_d   = f.get("titular", "")
-                    badge_d = (f"<span class='badge-ok'>VIGENTE</span>" if "VIGENTE" in str(estado_d).upper()
+                    badge_d = ("<span class='badge-ok'>VIGENTE</span>" if "VIGENTE" in str(estado_d).upper()
                                else f"<span class='badge-warn'>{estado_d}</span>")
                     st.markdown(f"""
                     <div class='card'>

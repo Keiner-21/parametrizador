@@ -1,4 +1,4 @@
-﻿"""Historial local de acciones (JSONL)."""
+"""Historial local de acciones (JSONL)."""
 from __future__ import annotations
 
 import json

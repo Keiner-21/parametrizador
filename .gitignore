@@ -7,25 +7,43 @@ venv/
 *.egg-info/
 dist/
 build/
+.pytest_cache/
 
-# Environment
+# Environment & Secrets
 .env
+.env.*
+!.env.example
+.streamlit/secrets.toml
+secrets.json
+*.pem
+*.key
 
-# IDE
+# IDE & OS
 .vscode/
 .idea/
-
-# OS
 Thumbs.db
 .DS_Store
 
-# Streamlit
-.streamlit/secrets.toml
-
-# Data (archivos pesados del usuario)
+# Data (bases locales, datos contractuales privados y volúmenes)
 data/LIBRO_GENERAL_BUSCADOR_CODIGOS.xlsx
+data/*.xlsx
+data/*.xls
+data/*.csv
 data/*.parquet
 data/base_cache/
+data/volumen/
+data/reportes/
+
+# Diagnósticos e historial locales
+data/diagnostico.jsonl
+data/diagnostico.log
+data/historial.jsonl
+
+# Salidas y temporales
+salidas/
+*.tmp
+*.part
+*.bak
 /tmp/
 
 # Claude / OpenRouter keys

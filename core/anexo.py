@@ -10,7 +10,7 @@ from pathlib import Path
 import pandas as pd
 
 import config
-from core.utils import texto, norm_texto, parse_pesos, norm_codigo, es_codigo
+from core.utils import texto, norm_texto, parse_pesos, es_codigo
 
 KW_COD = ("COD", "CUPS", "CUM", "SUBCOD")
 KW_DESC = ("DESCRIP", "DEFINICION", "NOMBRE", "SERVICIO", "TECNOLOG", "DETALLE", "PROCEDIMIENTO", "PRODUCTO")
@@ -296,11 +296,15 @@ def abrir_anexo(archivo, nombre: str = None) -> dict:
         xl = pd.ExcelFile(archivo, engine="xlrd")
         hojas = list(xl.sheet_names)
         xl.close()
+        if not hojas:
+            raise ValueError("El archivo .xls no contiene hojas.")
         return {"nombre": nombre, "tipo": "xls", "hojas": hojas, "archivo": archivo}
     import openpyxl
     wb = openpyxl.load_workbook(archivo, read_only=True, data_only=True)
     hojas = list(wb.sheetnames)
     wb.close()
+    if not hojas:
+        raise ValueError("El archivo Excel no contiene hojas.")
     return {"nombre": nombre, "tipo": "xlsx", "hojas": hojas, "archivo": archivo}
 
 
@@ -442,8 +446,13 @@ def elegir_hoja_stream(archivo, desc: dict, base=None) -> str:
 def analizar_hoja_stream(archivo, tipo: str, hoja: str, max_filas: int = 40,
                          muestra: int = 2000, contar: bool = True, base=None) -> dict:
     """Lee solo el encabezado y una muestra para detectar columnas sin cargar el anexo."""
-    prim = next(iterar_filas_crudas(archivo, tipo, hoja, chunk_size=max_filas + 2,
-                                    max_row=max_filas + 2), pd.DataFrame())
+    trozos_enc, total_enc = [], 0
+    for b in iterar_filas_crudas(archivo, tipo, hoja, chunk_size=max_filas + 2):
+        trozos_enc.append(b)
+        total_enc += len(b)
+        if total_enc >= max_filas + 2:
+            break
+    prim = pd.concat(trozos_enc, ignore_index=True).iloc[:max_filas + 2] if trozos_enc else pd.DataFrame()
     fila_enc = detectar_encabezado(prim)
     _, info = tabla_con_encabezado(prim, fila_enc, devolver_info=True)
     cols = info["columnas"]
@@ -470,9 +479,15 @@ def inspeccionar(archivo, tipo: str, hoja: str, fila_enc: int = None, muestra: i
     """Inspecciona encabezado, columnas saneadas, avisos y muestra sin cargar el archivo completo."""
     if fila_enc is None:
         return analizar_hoja_stream(archivo, tipo, hoja, muestra=muestra, contar=contar, base=base)
-    prim = next(iterar_filas_crudas(archivo, tipo, hoja, chunk_size=max(fila_enc + 2, 42),
-                                    max_row=fila_enc + 2), pd.DataFrame())
-    if prim.empty:
+    necesarias = max(fila_enc + 2, 42)
+    trozos_enc, total_enc = [], 0
+    for b in iterar_filas_crudas(archivo, tipo, hoja, chunk_size=necesarias):
+        trozos_enc.append(b)
+        total_enc += len(b)
+        if total_enc >= necesarias:
+            break
+    prim = pd.concat(trozos_enc, ignore_index=True).iloc[:necesarias] if trozos_enc else pd.DataFrame()
+    if prim.empty or fila_enc >= len(prim):
         return {"hoja": hoja, "fila_enc": fila_enc, "columnas": [],
                 "reparaciones": [], "avisos": [], "sugerencias": {},
                 "muestra": pd.DataFrame(), "filas_estimadas": 0}
@@ -495,19 +510,31 @@ def iterar_tabla_cruda(archivo, tipo: str, hoja: str, fila_enc: int, columnas: l
                        chunk_size: int = None, max_rows: int = None):
     """Yield bloques de la hoja ya con encabezados saneados (sin filtrar filas para conservar FILA)."""
     chunk_size = chunk_size or config.CHUNK_TECNOLOGIAS
-    vistos, primero = 0, True
-    for bloque in iterar_filas_crudas(archivo, tipo, hoja, chunk_size=max(chunk_size, fila_enc + 2),
-                                      max_row=None if max_rows is None else max_rows + fila_enc + 1):
-        if primero:
-            bloque = bloque.iloc[fila_enc + 1:]
-            primero = False
+    acum = []
+    saltadas = 0
+    vistos = 0
+    listo_enc = False
+    for bloque in iterar_filas_crudas(archivo, tipo, hoja, chunk_size=max(chunk_size, 100)):
+        if not listo_enc:
+            acum.append(bloque)
+            tot = sum(len(x) for x in acum)
+            if tot <= fila_enc + 1:
+                continue
+            bloque = pd.concat(acum, ignore_index=True).iloc[fila_enc + 1:]
+            acum.clear()
+            listo_enc = True
         if bloque.empty:
             continue
+        if max_rows is not None and vistos + len(bloque) > max_rows:
+            bloque = bloque.iloc[:max(0, max_rows - vistos)]
+        if bloque.empty:
+            return
         t = bloque.copy()
         ancho = t.shape[1]
         enc = list(columnas[:ancho]) + [f"COL_{j + 1}" for j in range(len(columnas), ancho)]
         t.columns = enc
         vistos += len(t)
+        saltadas += 1
         yield t
         if max_rows is not None and vistos >= max_rows:
             return
