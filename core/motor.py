@@ -306,6 +306,135 @@ def exportar_excel(tecnologias: pd.DataFrame, analisis: pd.DataFrame, resumen: d
     return buf.getvalue()
 
 
+def extraer_modificados(analisis: pd.DataFrame, original: pd.DataFrame = None,
+                        comparativo: pd.DataFrame = None) -> pd.DataFrame:
+    """Devuelve solo las filas modificadas (código homologado, editado, subcódigo o tarifa ajustada)."""
+    cols_out = [
+        "FILA", "ORIGEN_CAMBIO", "CODIGO_ANEXO", "CODIGO_SISTEMA", "CODIGO_FINAL",
+        "DESCRIPCION_ANEXO", "DESCRIPCION_HAM", "TARIFA_ANEXO", "TARIFA_REDONDEADA",
+        "DIF_TARIFA", "ESTADO_CODIGO", "FUENTE", "OBSERVACION",
+    ]
+    if analisis is None or analisis.empty:
+        return pd.DataFrame(columns=cols_out)
+
+    orig_map = {}
+    if original is not None and not original.empty and "FILA" in original.columns:
+        orig_map = {r["FILA"]: texto(r["CODIGO_FINAL"]).upper() for _, r in original.iterrows()}
+
+    acc_map = {}
+    if comparativo is not None and not comparativo.empty and "FILA_ANALISIS" in comparativo.columns:
+        for fa, grp in comparativo.groupby("FILA_ANALISIS"):
+            if pd.notna(fa):
+                accs = sorted({texto(x) for x in grp["ACCION"] if texto(x)})
+                if accs:
+                    acc_map[int(fa)] = ", ".join(accs)
+
+    filas = []
+    for idx, r in analisis.iterrows():
+        cod_orig = texto(r.get("CODIGO_ANEXO")).upper()
+        cod_fin = texto(r.get("CODIGO_FINAL")).upper()
+        cod_sis = orig_map.get(r.get("FILA"), cod_fin)
+        tar_orig = r.get("TARIFA_ANEXO")
+        tar_red = r.get("TARIFA_REDONDEADA")
+        obs = texto(r.get("OBSERVACION"))
+        est = texto(r.get("ESTADO_CODIGO"))
+        fuente = texto(r.get("FUENTE"))
+
+        motivos = []
+        if cod_orig != cod_sis and (cod_orig or cod_sis):
+            if est == "SUBCODIGO ASIGNADO POR TARIFA":
+                motivos.append("Subcódigo por tarifa")
+            elif "Equivalencias" in fuente:
+                motivos.append("Equivalencia guardada")
+            elif not cod_orig and cod_sis:
+                motivos.append("Código sugerido")
+            else:
+                motivos.append("Código homologado")
+        if orig_map and cod_sis != cod_fin:
+            motivos.append("Editado en revisión")
+        elif not orig_map and cod_orig != cod_fin and (cod_orig or cod_fin):
+            motivos.append("Código homologado")
+        if pd.notna(tar_orig) and pd.notna(tar_red) and round(float(tar_orig), 4) != round(float(tar_red), 4):
+            motivos.append("Tarifa redondeada")
+        if "Tarifa en cero" in obs:
+            motivos.append("Tarifa en cero")
+        if "USAR CÓDIGO HAM" in obs or "Código tomado de HAM" in obs:
+            motivos.append("Código HAM aplicado")
+
+        if not motivos:
+            continue
+
+        dif = None
+        if pd.notna(tar_orig) and pd.notna(tar_red):
+            dif = round(float(tar_red) - float(tar_orig), 2)
+
+        row = {
+            "FILA": r.get("FILA"),
+            "ORIGEN_CAMBIO": " · ".join(dict.fromkeys(motivos)),
+            "CODIGO_ANEXO": texto(r.get("CODIGO_ANEXO")),
+            "CODIGO_SISTEMA": cod_sis,
+            "CODIGO_FINAL": cod_fin,
+            "DESCRIPCION_ANEXO": texto(r.get("DESCRIPCION_ANEXO")),
+            "DESCRIPCION_HAM": texto(r.get("DESCRIPCION_HAM")),
+            "TARIFA_ANEXO": tar_orig,
+            "TARIFA_REDONDEADA": tar_red,
+            "DIF_TARIFA": dif,
+            "ESTADO_CODIGO": est,
+            "FUENTE": fuente,
+            "OBSERVACION": obs,
+        }
+        if acc_map:
+            row["ACCION_HAM"] = acc_map.get(idx, "")
+        filas.append(row)
+
+    df = pd.DataFrame(filas)
+    if df.empty:
+        return pd.DataFrame(columns=cols_out + (["ACCION_HAM"] if acc_map else []))
+    return df
+
+
+def exportar_modificados_excel(modificados: pd.DataFrame, nit: str = "", nombre: str = "",
+                               comparativo: pd.DataFrame = None) -> bytes:
+    """Genera un Excel limpio y formateado con los ítems modificados y cambios pendientes en HAM."""
+    from openpyxl.styles import Font, PatternFill, Alignment
+    from openpyxl.utils import get_column_letter
+
+    buf = BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        modificados.to_excel(xw, sheet_name="MODIFICADOS", index=False)
+        resumen_rows = [
+            ("Prestador", f"{nit} - {nombre}".strip(" -") or "Sin especificar"),
+            ("Fecha exportación", datetime.now().strftime("%Y-%m-%d %H:%M")),
+            ("Total ítems modificados", len(modificados)),
+        ]
+        if not modificados.empty and "ORIGEN_CAMBIO" in modificados.columns:
+            for k, v in modificados["ORIGEN_CAMBIO"].value_counts().items():
+                resumen_rows.append((f"Tipo: {k}", int(v)))
+        pd.DataFrame(resumen_rows, columns=["INDICADOR", "VALOR"]).to_excel(
+            xw, sheet_name="RESUMEN_CAMBIOS", index=False
+        )
+        hojas = ["MODIFICADOS", "RESUMEN_CAMBIOS"]
+        if comparativo is not None and not comparativo.empty:
+            cambios_ham = comparativo[comparativo["ACCION"] != "OK"].drop(columns=["FILA_ANALISIS"], errors="ignore")
+            if not cambios_ham.empty:
+                cambios_ham.to_excel(xw, sheet_name="CAMBIOS_HAM", index=False)
+                hojas.append("CAMBIOS_HAM")
+
+        wb = xw.book
+        header_fill = PatternFill("solid", fgColor="0F172A")
+        for ws in (wb[h] for h in hojas):
+            for c in ws[1]:
+                c.font = Font(bold=True, color="FFFFFF")
+                c.fill = header_fill
+                c.alignment = Alignment(wrap_text=True, vertical="center")
+            ws.freeze_panes = "A2"
+            for j, col in enumerate(ws.iter_cols(min_row=1, max_row=min(ws.max_row, 250)), 1):
+                ancho = max((len(str(c.value)) for c in col if c.value is not None), default=10)
+                ws.column_dimensions[get_column_letter(j)].width = min(max(12, ancho + 3), 58)
+            ws.auto_filter.ref = ws.dimensions
+    return buf.getvalue()
+
+
 def resumen(analisis: pd.DataFrame, tecnologias: pd.DataFrame, nit, nombre, contratos, comparativo=None) -> dict:
     r = {
         "Prestador": f"{nit} - {nombre}",

@@ -20,21 +20,22 @@ from core.ham import (leer_reporte_ham, sugerir_columnas_ham, tabla_ham, indice_
                       aplicar_codigos_ham)
 from core.homologar import resolver_codigo, revisar_subcodigo, buscar_por_descripcion
 from core.motor import (analizar, reaplicar_codigos, armar_17anex, exportar_excel, resumen, nombre_salida,
-                        buscar_prestador)
+                        buscar_prestador, extraer_modificados, exportar_modificados_excel)
 from core.utils import texto, limpiar_nit
 
 _LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo.svg"
+ss = st.session_state
+_en_fs = bool(ss.get("fullscreen_vista"))
 st.set_page_config(
     page_title="Parametrizador · EPS",
     page_icon=str(_LOGO_PATH) if _LOGO_PATH.exists() else "🩺",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="collapsed" if _en_fs else "expanded",
 )
 NINGUNA = "(ninguna)"
 XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-ss = st.session_state
 
-ui.inyectar_estilos()
+ui.inyectar_estilos(fullscreen=_en_fs)
 paso = ui.paso
 
 
@@ -48,7 +49,7 @@ with st.sidebar:
     ui.render_sidebar_brand()
     st.divider()
 
-    usuario = st.text_input("👤 Tu nombre (historial)", ss.get("usuario", ""),
+    usuario = st.text_input("Responsable (historial)", ss.get("usuario", ""),
                              placeholder="Nombre del parametrizador")
     ss.usuario = usuario
     st.divider()
@@ -58,17 +59,17 @@ with st.sidebar:
     bases_ok = all(r == "SÍ" for r in est.CARGADA)
     if bases_ok:
         info_c = kb.info_cache()
-        st.markdown(f"""<div style='background:#0A3D1F;border:1px solid #1A7A3A;border-radius:8px;
-                        padding:10px 12px;font-size:.8rem;'>
-            <b style='color:#6EE7A0;'>✅ Bases listas</b><br>
-            <span style='color:#A7F3C4;'>{info_c.get('total_registros','?')} registros</span><br>
-            <span style='color:#6B8FA8;font-size:.72rem;'>Creado: {str(info_c.get('creado',''))[:16]}</span>
+        st.markdown(f"""<div style='background:#1E293B;border:1px solid #334155;border-left:3px solid #10B981;
+                        border-radius:8px;padding:10px 12px;font-size:.78rem;'>
+            <div style='font-weight:600;color:#F8FAFC;'>Bases activas</div>
+            <div style='color:#CBD5E1;margin-top:2px;'>{info_c.get('total_registros','?')} registros</div>
+            <div style='color:#64748B;font-size:.7rem;margin-top:2px;'>{str(info_c.get('creado',''))[:16]}</div>
         </div>""", unsafe_allow_html=True)
     else:
-        st.markdown("""<div style='background:#3D1A0A;border:1px solid #7A3A1A;border-radius:8px;
-                        padding:10px 12px;font-size:.8rem;'>
-            <b style='color:#FCA5A5;'>⚠️ Sin bases</b><br>
-            <span style='color:#FCD9B6;'>Ve a 📚 Bases de búsqueda</span>
+        st.markdown("""<div style='background:#1E293B;border:1px solid #334155;border-left:3px solid #F59E0B;
+                        border-radius:8px;padding:10px 12px;font-size:.78rem;'>
+            <div style='font-weight:600;color:#F8FAFC;'>Bases pendientes</div>
+            <div style='color:#CBD5E1;margin-top:2px;'>Ve a la pestaña Bases</div>
         </div>""", unsafe_allow_html=True)
     st.divider()
 
@@ -77,29 +78,84 @@ with st.sidebar:
     if provs:
         if ss.get("ia_proveedor") not in provs:
             ss.ia_proveedor = provs[0]
-        proveedor = st.selectbox("🤖 Modelo IA", provs, key="ia_proveedor")
+        proveedor = st.selectbox("Agente IA", provs, key="ia_proveedor")
         modelo_lbl = config.NVIDIA_MODEL if proveedor == "NVIDIA NIM" else config.OPENROUTER_MODEL
-        st.markdown(f"<span class='badge-ok'>✓ {proveedor} activo</span>"
-                    f"<div style='font-size:.72rem;color:#94A3B8;margin-top:4px;'>{modelo_lbl}</div>",
+        st.markdown(f"<span class='badge-ok'>Activo · {proveedor}</span>"
+                    f"<div style='font-size:.71rem;color:#94A3B8;margin-top:5px;'>{modelo_lbl}</div>",
                     unsafe_allow_html=True)
     else:
         proveedor = None
-        st.markdown("""<div style='background:#2D2000;border:1px solid #6B4A00;border-radius:8px;
-                        padding:8px 12px;font-size:.78rem;color:#FCD34D;'>
-            🔑 IA apagada<br>Agrega <code>OPENROUTER_API_KEY</code> o <code>NVIDIA_API_KEY</code> en <code>.env</code>
+        st.markdown("""<div style='background:#1E293B;border:1px solid #334155;border-left:3px solid #94A3B8;
+                        border-radius:8px;padding:8px 12px;font-size:.76rem;color:#CBD5E1;'>
+            IA sin configurar<br><span style='color:#94A3B8;'>Agrega <code>OPENROUTER_API_KEY</code> o <code>NVIDIA_API_KEY</code></span>
         </div>""", unsafe_allow_html=True)
 
     st.divider()
-    st.markdown(f"<div style='font-size:.7rem;color:#4A6080;text-align:center;'>v2.0 · datos.gov.co · CUPS 2026</div>",
+    st.markdown("<div style='font-size:.69rem;color:#64748B;text-align:center;'>CUPS 2026 · datos.gov.co</div>",
                 unsafe_allow_html=True)
 
 hay_base = all(r == "SÍ" for r in kb.estado_bases().CARGADA)
 B = cargar_base(kb.info_cache().get("creado")) if hay_base else None
 
+# ================================ PANTALLA COMPLETA ================================
+if ss.get("fullscreen_vista") and ss.get("A") is not None:
+    A_fs = ss["A"]
+    CMP_fs = ss.get("CMP")
+    meta_fs = ss.get("meta_param", {})
+    nit_fs = meta_fs.get("nit", "")
+    nom_fs = meta_fs.get("nombre", "")
+    mod_fs = extraer_modificados(A_fs, ss.get("A_original"), CMP_fs)
+
+    vistas_disp = ["Modificados", "Anexo transformado"]
+    if CMP_fs is not None and not CMP_fs.empty:
+        vistas_disp.append("Cruce HAM")
+    vista_map = {"modificados": "Modificados", "anexo": "Anexo transformado", "cruce_ham": "Cruce HAM"}
+    vista_def = vista_map.get(ss.get("fullscreen_vista"), "Modificados")
+    if vista_def not in vistas_disp:
+        vista_def = "Modificados"
+
+    c_t, c_sel, c_x, c_c, c_exit = st.columns([2.6, 1.4, 1.2, 1.0, 1.3])
+    c_t.markdown(f"<div style='font-size:1.15rem;font-weight:700;color:#0F172A;padding-top:4px;'>"
+                 f"Vista en pantalla completa · {nit_fs or 'Anexo'} {nom_fs}</div>", unsafe_allow_html=True)
+    vista_actual = c_sel.selectbox("Vista", vistas_disp, index=vistas_disp.index(vista_def), label_visibility="collapsed")
+    ss.fullscreen_vista = {"Modificados": "modificados", "Anexo transformado": "anexo", "Cruce HAM": "cruce_ham"}[vista_actual]
+
+    df_fs = mod_fs if vista_actual == "Modificados" else (A_fs if vista_actual == "Anexo transformado" else CMP_fs.drop(columns=["FILA_ANALISIS"], errors="ignore"))
+    f1, f2 = st.columns([2.5, 1.5])
+    q_fs = f1.text_input("Buscar en la tabla", placeholder="Filtrar por código, descripción o observación…", label_visibility="collapsed")
+    df_ver = df_fs.copy()
+    if vista_actual == "Modificados" and not df_ver.empty:
+        origenes = sorted({x for x in df_ver["ORIGEN_CAMBIO"].dropna().astype(str)})
+        ori_sel = f2.multiselect("Tipo de modificación", origenes, default=[], placeholder="Todos los tipos de cambio", label_visibility="collapsed")
+        if ori_sel:
+            df_ver = df_ver[df_ver["ORIGEN_CAMBIO"].isin(ori_sel)]
+    if q_fs.strip() and not df_ver.empty:
+        mask = df_ver.astype(str).apply(lambda col: col.str.contains(q_fs.strip(), case=False, na=False)).any(axis=1)
+        df_ver = df_ver[mask]
+
+    nom_base = f"MODIFICADOS_{nit_fs or 'ANEXO'}"
+    if vista_actual == "Modificados":
+        xlsx_bytes = exportar_modificados_excel(df_ver, nit_fs, nom_fs, CMP_fs)
+        c_x.download_button("Descargar Excel", xlsx_bytes, file_name=f"{nom_base}.xlsx", mime=XLSX, type="primary", width="stretch")
+    else:
+        from io import BytesIO
+        _b = BytesIO()
+        df_ver.to_excel(_b, index=False)
+        c_x.download_button("Descargar Excel", _b.getvalue(), file_name=f"{vista_actual.lower().replace(' ', '_')}_{nit_fs or 'anexo'}.xlsx", mime=XLSX, type="primary", width="stretch")
+    c_c.download_button("Descargar CSV", df_ver.to_csv(index=False).encode("utf-8-sig"),
+                        file_name=f"{vista_actual.lower().replace(' ', '_')}_{nit_fs or 'anexo'}.csv", mime="text/csv", width="stretch")
+    if c_exit.button("Salir pantalla completa", width="stretch"):
+        ss.fullscreen_vista = None
+        st.rerun()
+
+    st.caption(f"Mostrando {len(df_ver)} de {len(df_fs)} registros en **{vista_actual}**.")
+    st.dataframe(df_ver, width="stretch", height=680, hide_index=True)
+    st.stop()
+
 ui.render_hero(hay_base, kb.info_cache() if hay_base else {}, proveedor)
 
-tabs = st.tabs(["⚙️ Parametrizar", "📄 Contratos y otrosí", "📚 Bases de búsqueda", "⚠️ Glosas",
-                "🔎 Buscador", "💊 INVIMA", "🤖 Agente IA", "🕘 Historial"])
+tabs = st.tabs(["Parametrizar", "Contratos", "Bases", "Glosas",
+                "Buscador", "INVIMA", "Agente IA", "Historial"])
 t_param, t_contr, t_bases, t_glosas, t_busc, t_invima, t_chat, t_hist = tabs
 
 # ================================ BASES ================================
@@ -341,35 +397,111 @@ with t_param:
                     if auto_ham and (CMP.ACCION == "USAR CÓDIGO HAM").any():
                         A = reaplicar_codigos(B, aplicar_codigos_ham(A, CMP, TH))
                         CMP = comparar_anexo_vs_ham(A, TH, contratos_cruce, B)
-                ss.update(A=A, TH=TH, CMP=CMP, A_original=A.copy(), IA={}, contratos_cruce=contratos_cruce)
+                ss.update(A=A, TH=TH, CMP=CMP, A_original=A.copy(), IA={}, contratos_cruce=contratos_cruce,
+                          meta_param={"nit": nit, "nombre": nombre, "contratos": contratos_cruce})
                 H.agregar(ss.get("usuario"), "Procesar anexo", f"{arch.name} | NIT {nit} | items={len(A)} | contratos={','.join(contratos_cruce[:3])}")
 
         A = ss.get("A")
         if A is None:
             raise _Salir()
         TH, CMP = ss.get("TH"), ss.get("CMP")
+        MOD = extraer_modificados(A, ss.get("A_original"), CMP)
 
         # ---------- Resultados ----------
         paso("Resultado")
         cnt = CMP.ACCION.value_counts() if CMP is not None else pd.Series(dtype=int)
         m = st.columns(7)
         m[0].metric("Ítems", len(A))
-        m[1].metric("Cambiaron código", int((A.CAMBIO_CODIGO == "SI").sum()))
-        m[2].metric("✅ OK", int(cnt.get("OK", 0)))
-        m[3].metric("➕ Parametrizar", int(cnt.get("PARAMETRIZAR", 0)))
-        m[4].metric("✏️ Tarifa", int(cnt.get("ACTUALIZAR TARIFA", 0)))
-        m[5].metric("🗑️ Eliminar", int(cnt.get("ELIMINAR", 0)))
-        m[6].metric("🔎 Revisar", int((A.REVISAR == "SI").sum()))
+        m[1].metric("Modificados", len(MOD))
+        m[2].metric("OK", int(cnt.get("OK", 0)))
+        m[3].metric("Parametrizar", int(cnt.get("PARAMETRIZAR", 0)))
+        m[4].metric("Tarifa", int(cnt.get("ACTUALIZAR TARIFA", 0)))
+        m[5].metric("Eliminar", int(cnt.get("ELIMINAR", 0)))
+        m[6].metric("Revisar", int((A.REVISAR == "SI").sum()))
+
+        bar_fs1, bar_fs2, bar_fs3 = st.columns([1.4, 1.3, 1.3])
+        if bar_fs1.button("Pantalla completa · Modificados", type="primary", width="stretch", key="btn_fs_top"):
+            ss.meta_param = {"nit": nit, "nombre": nombre, "contratos": contratos or ss.get("contratos_cruce") or []}
+            ss.fullscreen_vista = "modificados"
+            st.rerun()
+        bar_fs2.download_button(
+            f"Descargar modificados (.xlsx · {len(MOD)})",
+            exportar_modificados_excel(MOD, nit, nombre, CMP),
+            file_name=f"MODIFICADOS_{nit or 'ANEXO'}.xlsx",
+            mime=XLSX,
+            width="stretch",
+            key="dl_mod_xlsx_top",
+        )
+        bar_fs3.download_button(
+            f"Descargar modificados (.csv · {len(MOD)})",
+            MOD.to_csv(index=False).encode("utf-8-sig"),
+            file_name=f"MODIFICADOS_{nit or 'ANEXO'}.csv",
+            mime="text/csv",
+            width="stretch",
+            key="dl_mod_csv_top",
+        )
+
         ui.render_figuras_parametrizacion(A, CMP)
         if CMP is None:
             st.info("Sin reporte HAM: solo se transformó el anexo (códigos vigentes y redondeo). "
                     "Adjunta el servicio por contrato HAM para saber qué parametrizar o eliminar.")
 
-        r1, r2, r3, r4, r5, r6 = st.tabs(["📝 Anexo transformado", "➕ Parametrizar", "✏️ Actualizar tarifa",
-                                          "🗑️ Eliminar de HAM", "🔎 Revisar", "📦 17.ANEX"])
+        r1, r_mod, r2, r3, r4, r5, r6 = st.tabs([
+            "Anexo transformado", f"Modificados ({len(MOD)})", "Parametrizar",
+            "Actualizar tarifa", "Eliminar de HAM", "Revisar", "17.ANEX",
+        ])
+        with r_mod:
+            st.caption("Detalle de todos los ítems con código homologado, editado manualmente, subcódigo asignado o tarifa ajustada.")
+            if MOD.empty:
+                st.info("No hubo modificaciones respecto al anexo original.")
+            else:
+                mk1, mk2, mk3, mk4 = st.columns(4)
+                mk1.metric("Total modificados", len(MOD))
+                mk2.metric("Código modificado", int((MOD["CODIGO_ANEXO"].str.upper() != MOD["CODIGO_FINAL"].str.upper()).sum()))
+                mk3.metric("Tarifa ajustada", int(MOD["ORIGEN_CAMBIO"].str.contains("Tarifa", na=False).sum()))
+                mk4.metric("Editado en revisión", int(MOD["ORIGEN_CAMBIO"].str.contains("Editado", na=False).sum()))
+
+                fm1, fm2 = st.columns([2, 1.5])
+                q_mod = fm1.text_input("Filtrar modificados", placeholder="Código, descripción u observación…", key="q_mod_tab")
+                ori_opts = sorted({x for x in MOD["ORIGEN_CAMBIO"].dropna().astype(str)})
+                ori_tab = fm2.multiselect("Tipo de cambio", ori_opts, default=[], placeholder="Todos", key="ori_mod_tab")
+                MOD_ver = MOD.copy()
+                if ori_tab:
+                    MOD_ver = MOD_ver[MOD_ver["ORIGEN_CAMBIO"].isin(ori_tab)]
+                if q_mod.strip():
+                    mask_m = MOD_ver.astype(str).apply(lambda col: col.str.contains(q_mod.strip(), case=False, na=False)).any(axis=1)
+                    MOD_ver = MOD_ver[mask_m]
+
+                st.dataframe(MOD_ver, width="stretch", height=440, hide_index=True)
+                bm1, bm2, bm3 = st.columns(3)
+                if bm1.button("Abrir en pantalla completa", type="primary", width="stretch", key="btn_fs_tab"):
+                    ss.meta_param = {"nit": nit, "nombre": nombre, "contratos": contratos or ss.get("contratos_cruce") or []}
+                    ss.fullscreen_vista = "modificados"
+                    st.rerun()
+                bm2.download_button(
+                    "Descargar Excel (.xlsx)",
+                    exportar_modificados_excel(MOD_ver, nit, nombre, CMP),
+                    file_name=f"MODIFICADOS_{nit or 'ANEXO'}.xlsx",
+                    mime=XLSX,
+                    width="stretch",
+                    key="dl_mod_xlsx_tab",
+                )
+                bm3.download_button(
+                    "Descargar CSV (.csv)",
+                    MOD_ver.to_csv(index=False).encode("utf-8-sig"),
+                    file_name=f"MODIFICADOS_{nit or 'ANEXO'}.csv",
+                    mime="text/csv",
+                    width="stretch",
+                    key="dl_mod_csv_tab",
+                )
         with r1:
-            st.caption("Corrige **CODIGO_FINAL** si hace falta y presiona *Recalcular*. Lo amarillo es para revisar.")
-            solo = st.toggle("Ver solo lo que hay que revisar", value=False)
+            st.caption("Corrige **CODIGO_FINAL** si hace falta y presiona *Recalcular*.")
+            rc1, rc2 = st.columns([3, 1.2])
+            solo = rc1.toggle("Ver solo lo que hay que revisar", value=False)
+            if rc2.button("Pantalla completa · Anexo", width="stretch", key="btn_fs_anexo"):
+                ss.meta_param = {"nit": nit, "nombre": nombre, "contratos": contratos or ss.get("contratos_cruce") or []}
+                ss.fullscreen_vista = "anexo"
+                st.rerun()
             vista = A[A.REVISAR == "SI"] if solo else A
             ed = st.data_editor(vista, width="stretch", hide_index=True, key="editor",
                                 disabled=[c for c in A.columns if c != "CODIGO_FINAL"],
@@ -415,8 +547,9 @@ with t_param:
                             A.at[i, "CODIGO_FINAL"] = v["codigo"]
                             A.at[i, "OBSERVACION"] = f"{A.at[i, 'OBSERVACION']} | IA: {v['razon']}"
                     ss.A = reaplicar_codigos(B, A)
-                    if TH is not None and contratos:
-                        ss.CMP = comparar_anexo_vs_ham(ss.A, TH, contratos, B)
+                    contratos_eff = contratos or ss.get("contratos_cruce") or []
+                    if TH is not None and contratos_eff:
+                        ss.CMP = comparar_anexo_vs_ham(ss.A, TH, contratos_eff, B)
                     st.rerun()
 
         def _lista(accion, vacio, nombre_csv="cruce_ham.csv"):
