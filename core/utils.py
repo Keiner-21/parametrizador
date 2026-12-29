@@ -18,7 +18,7 @@ def texto(v) -> str:
             return ""
         if v.is_integer():
             v = int(v)
-    s = str(v).replace("\xa0", " ").replace("​", "").strip()
+    s = str(v).replace("\xa0", " ").replace("​", "").replace("\ufeff", "").strip()
     return "" if s.lower() in ("nan", "none") else s
 
 

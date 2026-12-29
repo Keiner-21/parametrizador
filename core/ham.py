@@ -119,12 +119,18 @@ def _codigo_ham_equivalente(r, tabla_con, ya_usados, base=None, solo_misma_base=
     return (mejor, min(puntaje, 100)) if puntaje >= max(60, piso) else (None, 0)
 
 
-def comparar_anexo_vs_ham(analisis: pd.DataFrame, tabla: pd.DataFrame, contratos: list, base=None) -> pd.DataFrame:
+COLUMNAS_CMP = ["FILA_ANALISIS", "CONTRATO", "CODIGO", "DESCRIPCION", "TARIFA_ANEXO",
+                "TARIFA_HAM", "CODIGO_HAM_SUGERIDO", "ACCION", "RESULTADO"]
+
+
+def comparar_anexo_vs_ham(analisis: pd.DataFrame, tabla: pd.DataFrame, contratos: list,
+                          base=None, usados: set = None, incluir_sobrantes: bool = True) -> pd.DataFrame:
     """Qué falta en HAM, qué tarifa está distinta y qué hay en HAM que no está en el anexo."""
     from core.utils import redondear
     filas = []
     ham = {(r.CONTRATO, r.CODIGO): r for r in tabla.itertuples()}
-    usados = set()
+    if usados is None:
+        usados = set()
     for con in contratos:
         tabla_con = tabla[(tabla.CONTRATO == con) | (tabla.CONTRATO == "*")]
         for idx, r in analisis.iterrows():
@@ -163,6 +169,13 @@ def comparar_anexo_vs_ham(analisis: pd.DataFrame, tabla: pd.DataFrame, contratos
                           "CODIGO_HAM_SUGERIDO": sugerido, "ACCION": _accion(res), "RESULTADO": res})
             if h is not None and res == "OK":
                 usados.add(h_key)
+    if incluir_sobrantes:
+        filas.extend(_sobrantes_ham(ham, usados, contratos, base))
+    return pd.DataFrame(filas, columns=COLUMNAS_CMP)
+
+
+def _sobrantes_ham(ham: dict, usados: set, contratos: list, base=None) -> list:
+    out = []
     for (con, cod), h in ham.items():
         if (con in contratos or con == "*") and (con, cod) not in usados:
             nota = "Está en HAM pero no en el anexo: sobra"
@@ -171,11 +184,24 @@ def comparar_anexo_vs_ham(analisis: pd.DataFrame, tabla: pd.DataFrame, contratos
                 rv = resolver_codigo(base, cod)
                 if rv["estado_codigo"] not in (VIGENTE,) and rv["codigo_vigente"] != cod:
                     nota = f"Está en HAM, no en el anexo y además no está vigente (vigente: {rv['codigo_vigente'] or 'eliminado'})"
-            filas.append({"FILA_ANALISIS": None, "CONTRATO": con, "CODIGO": cod, "DESCRIPCION": h.DESCRIPCION_HAM,
-                          "TARIFA_ANEXO": None, "TARIFA_HAM": h.TARIFA_HAM, "CODIGO_HAM_SUGERIDO": None,
-                          "ACCION": "ELIMINAR", "RESULTADO": nota})
-    return pd.DataFrame(filas, columns=["FILA_ANALISIS", "CONTRATO", "CODIGO", "DESCRIPCION", "TARIFA_ANEXO",
-                                        "TARIFA_HAM", "CODIGO_HAM_SUGERIDO", "ACCION", "RESULTADO"])
+            out.append({"FILA_ANALISIS": None, "CONTRATO": con, "CODIGO": cod, "DESCRIPCION": h.DESCRIPCION_HAM,
+                        "TARIFA_ANEXO": None, "TARIFA_HAM": h.TARIFA_HAM, "CODIGO_HAM_SUGERIDO": None,
+                        "ACCION": "ELIMINAR", "RESULTADO": nota})
+    return out
+
+
+def iterar_comparacion_ham(analisis_iter, tabla: pd.DataFrame, contratos: list, base=None):
+    """Yield bloques del cruce HAM sin acumular todo en memoria."""
+    usados = set()
+    for analisis in analisis_iter:
+        cmp_ = comparar_anexo_vs_ham(analisis, tabla, contratos, base,
+                                     usados=usados, incluir_sobrantes=False)
+        if not cmp_.empty:
+            yield cmp_
+    ham = {(r.CONTRATO, r.CODIGO): r for r in tabla.itertuples()}
+    sobrantes = _sobrantes_ham(ham, usados, contratos, base)
+    if sobrantes:
+        yield pd.DataFrame(sobrantes, columns=COLUMNAS_CMP)
 
 
 ACCIONES = ["OK", "USAR CÓDIGO HAM", "PARAMETRIZAR", "ACTUALIZAR TARIFA", "ELIMINAR", "REVISAR"]

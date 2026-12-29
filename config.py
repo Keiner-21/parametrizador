@@ -13,7 +13,8 @@ BASE_DIR = Path(__file__).resolve().parent
 DATA_DIR = BASE_DIR / "data"
 CACHE_DIR = DATA_DIR / "base_cache"
 SALIDAS_DIR = BASE_DIR / "salidas"
-for _d in (DATA_DIR, CACHE_DIR, SALIDAS_DIR):
+VOLUMEN_DIR = DATA_DIR / "volumen"
+for _d in (DATA_DIR, CACHE_DIR, SALIDAS_DIR, VOLUMEN_DIR):
     _d.mkdir(parents=True, exist_ok=True)
 
 # Libro buscador por defecto (cópialo a la carpeta data/)
@@ -35,6 +36,17 @@ LISTA_REFERENTES = ["SOAT", "ISS", "SMLDV", "SMLMV", "UVB", "UPC", "PROPIAS"]
 UMBRAL_SIMILITUD_OK = 80      # % de parecido entre descripción del prestador y la de HAM
 UMBRAL_SUGERENCIA = 70        # % mínimo para sugerir un código por descripción
 TOLERANCIA_TARIFA = 1         # pesos de diferencia permitidos entre tarifa anexo y HAM
+
+# ---- Capacidad y rendimiento ----
+CAPACIDAD_MAX_TECNOLOGIAS = 5_000_000
+LIMITE_FILAS_HOJA_EXCEL = 1_048_576
+UMBRAL_VOLUMEN = 100_000      # a partir de aquí se procesa por bloques (sin cargar todo en RAM)
+CHUNK_TECNOLOGIAS = 50_000
+MAX_FILAS_VISTA = 2_000
+MAX_FILAS_EDITOR = 500
+MAX_FILAS_ESTILO_EXCEL = 5_000
+DIAGNOSTICO_ARCHIVO = DATA_DIR / "diagnostico.jsonl"
+DIAGNOSTICO_TEXTO = DATA_DIR / "diagnostico.log"
 
 # ---- INVIMA (datos abiertos datos.gov.co, API Socrata) ----
 # IDs de datasets en https://www.datos.gov.co

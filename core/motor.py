@@ -1,11 +1,15 @@
 """Motor: cruza el anexo con la base y el reporte HAM y arma el 17.ANEX."""
 import re
+import zipfile
+from collections import Counter
 from datetime import datetime
 from io import BytesIO
+from pathlib import Path
 
 import pandas as pd
 from rapidfuzz import fuzz, process
 
+import config
 from config import COLUMNAS_17ANEX, LISTA_TIPOS, LISTA_CONT_OTROSI, LISTA_REFERENTES, TOLERANCIA_TARIFA
 from core.homologar import resolver_codigo, revisar_subcodigo, VIGENTE, SUGERIDO
 from core.utils import texto, norm_texto, redondear, norm_codigo, contratos_en_texto, nit_en_texto, limpiar_nit
@@ -238,72 +242,213 @@ def nombre_salida(nit, nombre) -> str:
     return f"17.ANEX_{nit}_{n}.xlsx"
 
 
-def exportar_excel(tecnologias: pd.DataFrame, analisis: pd.DataFrame, resumen: dict,
-                   comparativo: pd.DataFrame = None, contratos_info: pd.DataFrame = None) -> bytes:
+def _bloques_de_df(df: pd.DataFrame, tam: int = config.CHUNK_TECNOLOGIAS):
+    if df is None or df.empty:
+        return
+    for i in range(0, len(df), max(tam, 1)):
+        yield df.iloc[i:i + max(tam, 1)]
+
+
+def _dividir_en_hojas(bloques_iter, prefijo: str, max_filas: int = None):
+    """Yield (nombre_hoja, bloque) respetando el límite de filas por hoja de Excel."""
+    max_filas = max_filas or (config.LIMITE_FILAS_HOJA_EXCEL - 1)
+    idx, en_hoja = 1, 0
+    for bloque in bloques_iter:
+        if bloque is None or bloque.empty:
+            continue
+        pos = 0
+        while pos < len(bloque):
+            if en_hoja >= max_filas:
+                idx += 1
+                en_hoja = 0
+            take = min(max_filas - en_hoja, len(bloque) - pos)
+            nombre = prefijo if idx == 1 else f"{prefijo.rstrip('_')}_{idx}"
+            yield nombre, bloque.iloc[pos:pos + take]
+            pos += take
+            en_hoja += take
+
+
+def _postprocesar_xlsx(datos: bytes, info_hojas: dict) -> bytes:
+    """Inyecta congelación de encabezado y anchos de columna que openpyxl write_only omite."""
+    if not info_hojas:
+        return datos
+    src, dst = BytesIO(datos), BytesIO()
+    try:
+        with zipfile.ZipFile(src) as zin, zipfile.ZipFile(dst, "w", zipfile.ZIP_DEFLATED) as zout:
+            for item in zin.infolist():
+                contenido = zin.read(item.filename)
+                nombre = info_hojas.get(item.filename)
+                if nombre and item.filename.startswith("xl/worksheets/sheet") and item.filename.endswith(".xml"):
+                    cfg_h = info_hojas[nombre]
+                    s = contenido.decode("utf-8")
+                    if cfg_h.get("congelar"):
+                        s = s.replace('<sheetView workbookViewId="0">',
+                                      '<sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" '
+                                      'activePane="bottomLeft" state="frozen"/>', 1)
+                    anchos = cfg_h.get("anchos") or {}
+                    if anchos:
+                        cols = "<cols>" + "".join(
+                            f'<col min="{j}" max="{j}" width="{w}" customWidth="1"/>'
+                            for j, w in sorted(anchos.items())) + "</cols>"
+                        s = s.replace("<sheetData>", cols + "<sheetData>", 1)
+                    contenido = s.encode("utf-8")
+                zout.writestr(item, contenido)
+        return dst.getvalue()
+    except Exception:  # noqa: BLE001
+        return datos
+
+
+def exportar_excel_bloques(tecnologias_iter, analisis_iter, resumen: dict,
+                           comparativo_iter=None, contratos_info=None) -> bytes:
+    """Escribe el 17.ANEX en modo streaming (sin cargar millones de filas en memoria)."""
+    from openpyxl import Workbook
+    from openpyxl.cell import WriteOnlyCell
     from openpyxl.styles import Font, PatternFill, Alignment
     from openpyxl.utils import get_column_letter
     from openpyxl.worksheet.datavalidation import DataValidation
 
-    buf = BytesIO()
-    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
-        tecnologias.to_excel(xw, sheet_name="Tecnologías_", index=False)
-        listas = pd.DataFrame({
-            "A": pd.Series(LISTA_TIPOS), "B": pd.Series(LISTA_CONT_OTROSI), "C": pd.Series(LISTA_REFERENTES)})
-        listas.to_excel(xw, sheet_name="Hoja1", index=False, header=False)
-        analisis.to_excel(xw, sheet_name="ANALISIS", index=False)
-        pd.DataFrame(list(resumen.items()), columns=["INDICADOR", "VALOR"]).to_excel(
-            xw, sheet_name="RESUMEN", index=False)
-        extras = []
-        if comparativo is not None and len(comparativo):
-            cmp_ = comparativo.drop(columns=["FILA_ANALISIS"], errors="ignore")
-            cmp_.to_excel(xw, sheet_name="CRUCE_HAM", index=False)
-            extras.append("CRUCE_HAM")
-            for accion, hoja in (("PARAMETRIZAR", "PARAMETRIZAR"), ("ELIMINAR", "ELIMINAR_DE_HAM"),
-                                 ("ACTUALIZAR TARIFA", "ACTUALIZAR_TARIFA"), ("REVISAR", "REVISAR")):
-                sub = cmp_[cmp_["ACCION"] == accion]
-                if len(sub):
-                    sub.to_excel(xw, sheet_name=hoja, index=False)
-                    extras.append(hoja)
-        if contratos_info is not None and len(contratos_info):
-            contratos_info.to_excel(xw, sheet_name="CONTRATOS", index=False)
-            extras.append("CONTRATOS")
+    wb = Workbook(write_only=True)
+    azul = PatternFill("solid", fgColor="1F4E78")
+    amarillo = PatternFill("solid", fgColor="FFF2CC")
+    rojo = PatternFill("solid", fgColor="F8CBAD")
+    verde = PatternFill("solid", fgColor="E2EFDA")
+    font_hdr = Font(bold=True, color="FFFFFF")
+    align_hdr = Alignment(wrap_text=True, vertical="center")
+    max_estilo = config.MAX_FILAS_ESTILO_EXCEL
+    info = {}
+    validaciones = {
+        "CONT_OTROSI": "$B$1:$B$2",
+        "REFERENTE_TARIFA": "$C$1:$C$7",
+        "TIPO": "$A$1:$A$7",
+    }
 
-        wb = xw.book
-        azul = PatternFill("solid", fgColor="1F4E78")
-        amarillo = PatternFill("solid", fgColor="FFF2CC")
-        rojo = PatternFill("solid", fgColor="F8CBAD")
-        verde = PatternFill("solid", fgColor="E2EFDA")
-        hojas = ["Tecnologías_", "ANALISIS", "RESUMEN"] + extras
-        for ws in (wb[n] for n in hojas):
-            for c in ws[1]:
-                c.font = Font(bold=True, color="FFFFFF")
-                c.fill = azul
-                c.alignment = Alignment(wrap_text=True, vertical="center")
-            ws.freeze_panes = "A2"
-            for j, col in enumerate(ws.iter_cols(min_row=1, max_row=min(ws.max_row, 200)), 1):
-                ancho = max((len(str(c.value)) for c in col if c.value is not None), default=8)
-                ws.column_dimensions[get_column_letter(j)].width = min(max(10, ancho + 2), 60)
-            ws.auto_filter.ref = ws.dimensions
-        # Colores de estado
-        t = wb["Tecnologías_"]
-        col_estado = COLUMNAS_17ANEX.index("ESTADO") + 1
-        for row in t.iter_rows(min_row=2):
-            v = row[col_estado - 1].value
-            row[col_estado - 1].fill = verde if v == "CUMPLE" else (amarillo if v == "SIN VALIDAR HAM" else rojo)
-        a = wb["ANALISIS"]
-        col_rev = COLS_ANALISIS.index("REVISAR") + 1
-        for row in a.iter_rows(min_row=2):
-            if row[col_rev - 1].value == "SI":
-                for c in row:
-                    c.fill = amarillo
-        # Listas desplegables como en la plantilla
-        n = max(t.max_row, 2)
-        for col, rango in (("CONT_OTROSI", "$B$1:$B$2"), ("REFERENTE_TARIFA", "$C$1:$C$7"), ("TIPO", "$A$1:$A$7")):
-            letra = get_column_letter(COLUMNAS_17ANEX.index(col) + 1)
-            dv = DataValidation(type="list", formula1=f"Hoja1!{rango}", allow_blank=True)
-            dv.add(f"{letra}2:{letra}{n + 500}")
-            t.add_data_validation(dv)
-    return buf.getvalue()
+    def crear_hoja(nombre, columnas, con_validaciones=False):
+        ws = wb.create_sheet(nombre)
+        hdr = []
+        for c in columnas:
+            cel = WriteOnlyCell(ws, value=c)
+            cel.font, cel.fill, cel.alignment = font_hdr, azul, align_hdr
+            hdr.append(cel)
+        ws.append(hdr)
+        anchos = {j: min(max(10, len(str(c)) + 2), 60) for j, c in enumerate(columnas, 1)}
+        info[nombre] = {"anchos": anchos, "congelar": True, "filas": 1, "ws": ws, "vacio": True}
+        if con_validaciones:
+            for col, rango in validaciones.items():
+                if col in columnas:
+                    letra = get_column_letter(columnas.index(col) + 1)
+                    dv = DataValidation(type="list", formula1=f"Hoja1!{rango}", allow_blank=True)
+                    dv.add(f"{letra}2:{letra}{config.LIMITE_FILAS_HOJA_EXCEL}")
+                    ws.data_validations.append(dv)
+        return ws
+
+    def escribir(ws, nombre, columnas, bloque, fills=None):
+        h = info[nombre]
+        col_estado = COLUMNAS_17ANEX.index("ESTADO") + 1 if fills == "tec" else None
+        col_rev = COLS_ANALISIS.index("REVISAR") + 1 if fills == "ana" else None
+        for fila in bloque.itertuples(index=False, name=None):
+            h["filas"] += 1
+            n = h["filas"]
+            if h["filas"] <= max_estilo + 1:
+                for j, v in enumerate(fila, 1):
+                    w = len(str(v)) if v is not None else 0
+                    if w + 2 > h["anchos"].get(j, 10):
+                        h["anchos"][j] = min(max(10, w + 2), 60)
+            if fills and n <= max_estilo + 1:
+                celdas = []
+                for j, v in enumerate(fila, 1):
+                    cel = None
+                    if col_estado and j == col_estado:
+                        cel = WriteOnlyCell(ws, value=v)
+                        cel.fill = verde if v == "CUMPLE" else (amarillo if v == "SIN VALIDAR HAM" else rojo)
+                    elif col_rev and fila[col_rev - 1] == "SI":
+                        cel = WriteOnlyCell(ws, value=v)
+                        cel.fill = amarillo
+                    celdas.append(cel if cel is not None else v)
+                ws.append(celdas)
+            else:
+                ws.append(list(fila))
+            h["vacio"] = False
+        if not bloque.empty:
+            ws.auto_filter.ref = f"A1:{get_column_letter(len(columnas))}{max(h['filas'], 2)}"
+
+    for nombre, bloque in _dividir_en_hojas(tecnologias_iter, "Tecnologías_"):
+        ws = crear_hoja(nombre, COLUMNAS_17ANEX, con_validaciones=True) if nombre not in info else info[nombre]["ws"]
+        escribir(ws, nombre, COLUMNAS_17ANEX, bloque, fills="tec")
+
+    crear_hoja("Hoja1", ["A", "B", "C"])
+    ws_listas = info["Hoja1"]["ws"]
+    for a, b, c in zip(LISTA_TIPOS, LISTA_CONT_OTROSI + [""] * len(LISTA_TIPOS),
+                       LISTA_REFERENTES + [""] * len(LISTA_TIPOS)):
+        ws_listas.append([a, b, c])
+    info["Hoja1"]["vacio"] = False
+
+    for nombre, bloque in _dividir_en_hojas(analisis_iter, "ANALISIS"):
+        ws = crear_hoja(nombre, COLS_ANALISIS) if nombre not in info else info[nombre]["ws"]
+        escribir(ws, nombre, COLS_ANALISIS, bloque, fills="ana")
+
+    crear_hoja("RESUMEN", ["INDICADOR", "VALOR"])
+    for k, v in (resumen or {}).items():
+        info["RESUMEN"]["ws"].append([k, v])
+    info["RESUMEN"]["vacio"] = False
+
+    acc_hojas = [("CRUCE_HAM", None), ("PARAMETRIZAR", "PARAMETRIZAR"),
+                 ("ELIMINAR_DE_HAM", "ELIMINAR"), ("ACTUALIZAR_TARIFA", "ACTUALIZAR TARIFA"),
+                 ("REVISAR", "REVISAR")]
+    if comparativo_iter is not None:
+        from core.ham import COLUMNAS_CMP
+        col_cmp = [c for c in COLUMNAS_CMP if c != "FILA_ANALISIS"]
+        for nombre, _ in acc_hojas:
+            crear_hoja(nombre, col_cmp)
+        for bloque in comparativo_iter:
+            if bloque is None or bloque.empty:
+                continue
+            sub = bloque.drop(columns=["FILA_ANALISIS"], errors="ignore")
+            for name in col_cmp:
+                if name not in sub.columns:
+                    sub[name] = None
+            sub = sub[col_cmp]
+            escribir(info["CRUCE_HAM"]["ws"], "CRUCE_HAM", col_cmp, sub)
+            for nombre, accion in acc_hojas[1:]:
+                parte = sub[sub["ACCION"] == accion]
+                if not parte.empty:
+                    escribir(info[nombre]["ws"], nombre, col_cmp, parte)
+        for nombre, _ in acc_hojas:
+            h = info[nombre]
+            if h["vacio"]:
+                ws_v = h["ws"]
+                if getattr(ws_v, "_rows", None) is not None:
+                    ws_v._rows.close()
+                if getattr(ws_v, "_writer", None) is not None:
+                    ws_v._writer.close()
+                wb._sheets.remove(ws_v)
+                del info[nombre]
+
+    if contratos_info is not None and not contratos_info.empty:
+        cols = list(contratos_info.columns)
+        crear_hoja("CONTRATOS", cols)
+        for bloque in _bloques_de_df(contratos_info):
+            escribir(info["CONTRATOS"]["ws"], "CONTRATOS", cols, bloque)
+
+    mapa = {}
+    for i, ws in enumerate(wb._sheets, 1):
+        if ws.title in info:
+            mapa[f"xl/worksheets/sheet{i}.xml"] = ws.title
+    post = {}
+    for ruta, nombre in mapa.items():
+        post[ruta] = nombre
+        post[nombre] = info[nombre]
+    buf = BytesIO()
+    wb.save(buf)
+    return _postprocesar_xlsx(buf.getvalue(), post)
+
+
+def exportar_excel(tecnologias: pd.DataFrame, analisis: pd.DataFrame, resumen: dict,
+                   comparativo: pd.DataFrame = None, contratos_info: pd.DataFrame = None) -> bytes:
+    cmp_iter = None
+    if comparativo is not None and not comparativo.empty:
+        cmp_iter = _bloques_de_df(comparativo)
+    return exportar_excel_bloques(_bloques_de_df(tecnologias), _bloques_de_df(analisis),
+                                  resumen, cmp_iter, contratos_info)
 
 
 def extraer_modificados(analisis: pd.DataFrame, original: pd.DataFrame = None,
@@ -428,7 +573,7 @@ def exportar_modificados_excel(modificados: pd.DataFrame, nit: str = "", nombre:
                 c.fill = header_fill
                 c.alignment = Alignment(wrap_text=True, vertical="center")
             ws.freeze_panes = "A2"
-            for j, col in enumerate(ws.iter_cols(min_row=1, max_row=min(ws.max_row, 250)), 1):
+            for j, col in enumerate(ws.iter_cols(min_row=1, max_row=min(ws.max_row, config.MAX_FILAS_ESTILO_EXCEL)), 1):
                 ancho = max((len(str(c.value)) for c in col if c.value is not None), default=10)
                 ws.column_dimensions[get_column_letter(j)].width = min(max(12, ancho + 3), 58)
             ws.auto_filter.ref = ws.dimensions
@@ -454,3 +599,125 @@ def resumen(analisis: pd.DataFrame, tecnologias: pd.DataFrame, nit, nombre, cont
         for acc, n in comparativo["ACCION"].value_counts().items():
             r[f"Cruce HAM - {acc}"] = int(n)
     return r
+
+
+# ------------------------- Alto volumen (procesamiento por bloques) -------------------------
+def analizar_por_bloques(base, items_iter, equivalencias: dict = None):
+    """Yield bloques analizados sin acumular todo el anexo en memoria."""
+    for bloque in items_iter:
+        if bloque is None or bloque.empty:
+            continue
+        yield analizar(base, bloque, equivalencias)
+
+
+def procesar_volumen(base, archivo, tipo: str, hoja: str, fila_enc: int, columnas: list,
+                     col_cod, col_des, col_tar, equivalencias: dict = None, clave: str = "anexo",
+                     max_tecnologias: int = None, callback=None) -> dict:
+    """Analiza un anexo grande por bloques y persiste cada bloque en parquet dentro de VOLUMEN_DIR."""
+    from core import anexo as AX
+    max_tecnologias = max_tecnologias or config.CAPACIDAD_MAX_TECNOLOGIAS
+    carpeta = config.VOLUMEN_DIR / re.sub(r"[^A-Za-z0-9_-]+", "_", texto(clave) or "anexo")
+    for p in carpeta.glob("*.parquet"):
+        try:
+            p.unlink()
+        except Exception:  # noqa: BLE001
+            pass
+    carpeta.mkdir(parents=True, exist_ok=True)
+    archivos, total, revisar, cambios, estados = [], 0, 0, 0, Counter()
+    vista = []
+    items_iter = AX.iterar_items(archivo, tipo, hoja, fila_enc, columnas,
+                                 col_cod, col_des, col_tar, chunk_size=config.CHUNK_TECNOLOGIAS,
+                                 max_items=max_tecnologias)
+    for n, bloque in enumerate(analizar_por_bloques(base, items_iter, equivalencias), 1):
+        if total + len(bloque) > max_tecnologias:
+            bloque = bloque.iloc[:max(0, max_tecnologias - total)]
+        if bloque.empty:
+            break
+        ruta = carpeta / f"analisis_{n:05d}.parquet"
+        bloque.to_parquet(ruta, index=False)
+        archivos.append(str(ruta))
+        total += len(bloque)
+        revisar += int((bloque["REVISAR"] == "SI").sum())
+        cambios += int((bloque["CAMBIO_CODIGO"] == "SI").sum())
+        estados.update(bloque["ESTADO_CODIGO"].astype(str).value_counts().to_dict())
+        if len(vista) < config.MAX_FILAS_VISTA:
+            vista.append(bloque.head(config.MAX_FILAS_VISTA - len(vista)))
+        if callback:
+            callback(total, n)
+    return {"carpeta": str(carpeta), "archivos": archivos, "filas": total,
+            "revisar": revisar, "cambios": cambios, "estados": dict(estados),
+            "vista": pd.concat(vista, ignore_index=True) if vista else pd.DataFrame(columns=COLS_ANALISIS),
+            "max_tecnologias": max_tecnologias, "limitado": total >= max_tecnologias}
+
+
+def iterar_analisis_volumen(meta: dict):
+    """Yield bloques del análisis persistido en disco."""
+    for ruta in meta.get("archivos", []):
+        p = Path(ruta)
+        if p.exists():
+            yield pd.read_parquet(p)
+
+
+def resumen_volumen(meta: dict, nit, nombre, contratos, cmp_contadores: dict = None) -> dict:
+    r = {
+        "Prestador": f"{nit} - {nombre}",
+        "Contratos": ", ".join(contratos),
+        "Fecha de proceso": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "Ítems del anexo": int(meta.get("filas", 0)),
+        "Códigos vigentes sin cambio": int(meta.get("estados", {}).get(VIGENTE, 0)),
+        "Códigos homologados (cambiaron)": int(meta.get("cambios", 0)),
+        "Ítems para revisar": int(meta.get("revisar", 0)),
+    }
+    for k, v in (cmp_contadores or {}).items():
+        r[f"Cruce HAM - {k}"] = int(v)
+    return r
+
+
+def armar_17anex_bloques(analisis_iter, nit, nombre, contratos, cont_otrosi="CONTRATO",
+                         referente="PROPIAS", idx_ham: dict = None,
+                         chunk_size: int = config.CHUNK_TECNOLOGIAS):
+    """Yield bloques del 17.ANEX a partir de bloques de análisis."""
+    for bloque in analisis_iter:
+        if bloque is None or bloque.empty:
+            continue
+        for i in range(0, len(bloque), max(chunk_size // max(len(contratos), 1), 1)):
+            yield armar_17anex(bloque.iloc[i:i + max(chunk_size // max(len(contratos), 1), 1)],
+                               nit, nombre, contratos, cont_otrosi, referente, idx_ham)
+
+
+def resumir_comparativo_iter(cmp_iter, carpeta: str = None):
+    """Cuenta acciones del cruce y opcionalmente persiste los bloques en parquet."""
+    cont = Counter()
+    archivos = []
+    if carpeta:
+        p_carp = Path(carpeta) / "cruce"
+        p_carp.mkdir(parents=True, exist_ok=True)
+        for old in p_carp.glob("*.parquet"):
+            try:
+                old.unlink()
+            except Exception:  # noqa: BLE001
+                pass
+    for n, bloque in enumerate(cmp_iter, 1):
+        if bloque is None or bloque.empty:
+            continue
+        cont.update(bloque["ACCION"].astype(str).value_counts().to_dict())
+        if carpeta:
+            ruta = p_carp / f"cruce_{n:05d}.parquet"
+            bloque.to_parquet(ruta, index=False)
+            archivos.append(str(ruta))
+    return dict(cont), archivos
+
+
+def iterar_csv_bloques(bloques_iter, columnas: list) -> bytes:
+    """Genera CSV en bloques con encabezado una sola vez (UTF-8 BOM para Excel)."""
+    buf = BytesIO()
+    primero = True
+    for bloque in bloques_iter:
+        if bloque is None or bloque.empty:
+            continue
+        b = bloque.reindex(columns=columnas)
+        buf.write(b.to_csv(index=False, header=primero).encode("utf-8-sig" if primero else "utf-8"))
+        primero = False
+    if primero:
+        buf.write((",".join(columnas) + "\n").encode("utf-8-sig"))
+    return buf.getvalue()

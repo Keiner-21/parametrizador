@@ -3,24 +3,29 @@ Ejecutar:  streamlit run app.py
 Flujo: Anexo -> códigos vigentes -> redondeo -> cruce con HAM -> PARAMETRIZAR / ELIMINAR / ACTUALIZAR -> 17.ANEX
 """
 from datetime import datetime
+from io import BytesIO
 from pathlib import Path
 
 import pandas as pd
 import streamlit as st
 
 import config
+from core import anexo as AX
 from core import base as kb
 from core import contratos as CT
+from core import diagnostico as D
 from core import equivalencias as EQ
 from core import glosas as G
 from core import historial as H
 from core import ia, invima, ui
 from core.anexo import leer_libro, elegir_hoja, detectar_encabezado, tabla_con_encabezado, sugerir_columnas, extraer_items
 from core.ham import (leer_reporte_ham, sugerir_columnas_ham, tabla_ham, indice_ham, comparar_anexo_vs_ham,
-                      aplicar_codigos_ham)
+                      aplicar_codigos_ham, iterar_comparacion_ham)
 from core.homologar import resolver_codigo, revisar_subcodigo, buscar_por_descripcion
-from core.motor import (analizar, reaplicar_codigos, armar_17anex, exportar_excel, resumen, nombre_salida,
-                        buscar_prestador, extraer_modificados, exportar_modificados_excel)
+from core.motor import (analizar, reaplicar_codigos, armar_17anex, exportar_excel, exportar_excel_bloques,
+                        resumen, nombre_salida, buscar_prestador, extraer_modificados, exportar_modificados_excel,
+                        procesar_volumen, iterar_analisis_volumen, resumen_volumen, armar_17anex_bloques,
+                        resumir_comparativo_iter, iterar_csv_bloques)
 from core.utils import texto, limpiar_nit
 
 _LOGO_PATH = Path(__file__).resolve().parent / "assets" / "logo.svg"
@@ -138,7 +143,6 @@ if ss.get("fullscreen_vista") and ss.get("A") is not None:
         xlsx_bytes = exportar_modificados_excel(df_ver, nit_fs, nom_fs, CMP_fs)
         c_x.download_button("Descargar Excel", xlsx_bytes, file_name=f"{nom_base}.xlsx", mime=XLSX, type="primary", width="stretch")
     else:
-        from io import BytesIO
         _b = BytesIO()
         df_ver.to_excel(_b, index=False)
         c_x.download_button("Descargar Excel", _b.getvalue(), file_name=f"{vista_actual.lower().replace(' ', '_')}_{nit_fs or 'anexo'}.xlsx", mime=XLSX, type="primary", width="stretch")
@@ -148,15 +152,17 @@ if ss.get("fullscreen_vista") and ss.get("A") is not None:
         ss.fullscreen_vista = None
         st.rerun()
 
-    st.caption(f"Mostrando {len(df_ver)} de {len(df_fs)} registros en **{vista_actual}**.")
-    st.dataframe(df_ver, width="stretch", height=680, hide_index=True)
+    st.caption(f"Mostrando {min(len(df_ver), config.MAX_FILAS_VISTA)} de {len(df_fs)} registros en **{vista_actual}**"
+               + (f" (vista limitada a {config.MAX_FILAS_VISTA:,} filas)".replace(",", ".")
+                  if len(df_ver) > config.MAX_FILAS_VISTA else "") + ".")
+    st.dataframe(df_ver.head(config.MAX_FILAS_VISTA), width="stretch", height=680, hide_index=True)
     st.stop()
 
 ui.render_hero(hay_base, kb.info_cache() if hay_base else {}, proveedor)
 
 tabs = st.tabs(["Parametrizar", "Contratos", "Bases", "Glosas",
-                "Buscador", "INVIMA", "Agente IA", "Historial"])
-t_param, t_contr, t_bases, t_glosas, t_busc, t_invima, t_chat, t_hist = tabs
+                "Buscador", "INVIMA", "Agente IA", "Historial", "🩺 Diagnóstico"])
+t_param, t_contr, t_bases, t_glosas, t_busc, t_invima, t_chat, t_hist, t_diag = tabs
 
 # ================================ BASES ================================
 with t_bases:
@@ -185,7 +191,7 @@ with t_bases:
                 st.success("Bases listas ✅")
                 st.rerun()
             except Exception as e:  # noqa: BLE001
-                st.error(f"No se pudo: {e}")
+                D.notificar("Construcción de bases", e, contexto={"ruta": str(destino)})
     with c2:
         st.markdown("**Opción B · Alimentar UNA base**")
         comp = st.selectbox("¿Qué base vas a actualizar?", list(kb.COMPONENTES),
@@ -199,7 +205,7 @@ with t_bases:
                 st.success(f"Base actualizada con {n:,} filas ✅".replace(",", "."))
                 st.rerun()
             except Exception as e:  # noqa: BLE001
-                st.error(str(e))
+                D.notificar("Actualizar base", e, contexto={"componente": comp})
 
     st.divider()
     st.markdown("**Opción C · Mis equivalencias** (lo que la app aprendió de tus correcciones)")
@@ -294,25 +300,75 @@ with t_param:
             st.info("Adjunta un anexo para empezar. Opcional: carga los contratos en la pestaña 📄 Contratos.")
             raise _Salir()
         if ss.get("anexo_nombre") != arch.name:
-            ss.update(anexo_nombre=arch.name, hojas=leer_libro(arch), A=None, CMP=None, IA={})
-        hojas = ss.hojas
-        nombres = list(hojas)
+            try:
+                desc_anexo = AX.abrir_anexo(arch)
+            except Exception as e:  # noqa: BLE001
+                D.registrar("Abrir anexo", e, contexto={"archivo": arch.name})
+                try:
+                    hojas_rep, rep = D.reparar_archivo_anexo(arch)
+                    crudo = pd.concat(list(hojas_rep.values()), ignore_index=True)
+                    buf_rep = BytesIO(crudo.to_csv(index=False, header=False).encode("utf-8-sig"))
+                    desc_anexo = AX.abrir_anexo(buf_rep, nombre=arch.name)
+                    D.registrar("Abrir anexo", None, nivel="AVISO", reparacion=rep,
+                                contexto={"archivo": arch.name, "hojas": list(hojas_rep)})
+                    st.warning(f"🔧 Reparación aplicada: {rep}")
+                except Exception as e2:  # noqa: BLE001
+                    D.notificar("Abrir anexo", e2, contexto={"archivo": arch.name})
+                    raise _Salir()
+            ss.update(anexo_nombre=arch.name, desc_anexo=desc_anexo, hoja_anexo=None, info_anexo=None,
+                      avisos_anexo=None, A=None, CMP=None, IA={}, volumen_meta=None, volumen_cmp=None,
+                      volumen_xlsx=None, volumen_mod=None, volumen_cmp_csv=None)
+        desc = ss.desc_anexo
         c1, c2 = st.columns([2, 1])
-        hoja = c1.selectbox("Hoja con las tarifas", nombres, index=nombres.index(elegir_hoja(hojas)))
-        df_raw = hojas[hoja]
-        fila_enc = c2.number_input("Fila de encabezados (0 = primera)", 0, max(len(df_raw) - 1, 0),
-                                   detectar_encabezado(df_raw))
-        T = tabla_con_encabezado(df_raw, int(fila_enc))
-        sug = sugerir_columnas(T, B)
-        op = [NINGUNA] + list(T.columns)
+        hoja = c1.selectbox("Hoja con las tarifas", desc["hojas"],
+                            index=desc["hojas"].index(ss.get("hoja_anexo")) if ss.get("hoja_anexo") in desc["hojas"] else 0)
+        if ss.get("hoja_anexo") != hoja:
+            ss.update(hoja_anexo=hoja, info_anexo=None)
+        if ss.get("info_anexo") is None:
+            with st.spinner("Inspeccionando encabezados y columnas…"):
+                try:
+                    info = AX.inspeccionar(desc["archivo"], desc["tipo"], hoja, base=B)
+                except Exception as e:  # noqa: BLE001
+                    D.notificar("Inspección del anexo", e, contexto={"archivo": arch.name, "hoja": hoja})
+                    raise _Salir()
+                ss.info_anexo = info
+        info = ss.info_anexo
+        fila_enc = c2.number_input("Fila de encabezados (0 = primera)", 0, 10000, int(info["fila_enc"]))
+        if fila_enc != int(info["fila_enc"]):
+            with st.spinner("Releyendo encabezados…"):
+                try:
+                    info = AX.inspeccionar(desc["archivo"], desc["tipo"], hoja, fila_enc=int(fila_enc), base=B)
+                except Exception as e:  # noqa: BLE001
+                    D.notificar("Inspección del anexo", e, contexto={"archivo": arch.name, "fila_enc": fila_enc})
+                    raise _Salir()
+                ss.info_anexo = info
+        columnas, sug, avisos = info["columnas"], info["sugerencias"], info["avisos"]
+        filas_est = int(info["filas_estimadas"])
+        volumen = filas_est >= config.UMBRAL_VOLUMEN
+        op = [NINGUNA] + list(columnas)
         c1, c2, c3 = st.columns(3)
-        col_cod = c1.selectbox("Columna CÓDIGO", op, op.index(sug["codigo"]) if sug["codigo"] in op else 0)
-        col_des = c2.selectbox("Columna DESCRIPCIÓN", op, op.index(sug["descripcion"]) if sug["descripcion"] in op else 0)
-        col_tar = c3.selectbox("Columna TARIFA", op, op.index(sug["tarifa"]) if sug["tarifa"] in op else 0)
-        items = extraer_items(T, None if col_cod == NINGUNA else col_cod, None if col_des == NINGUNA else col_des,
-                              None if col_tar == NINGUNA else col_tar)
-        with st.expander(f"Ver lo leído del anexo ({len(items)} ítems)"):
-            st.dataframe(items, width="stretch", hide_index=True)
+        col_cod = c1.selectbox("Columna CÓDIGO", op, op.index(sug["codigo"]) if sug.get("codigo") in op else 0)
+        col_des = c2.selectbox("Columna DESCRIPCIÓN", op, op.index(sug["descripcion"]) if sug.get("descripcion") in op else 0)
+        col_tar = c3.selectbox("Columna TARIFA", op, op.index(sug["tarifa"]) if sug.get("tarifa") in op else 0)
+        col_cod_e = None if col_cod == NINGUNA else col_cod
+        col_des_e = None if col_des == NINGUNA else col_des
+        col_tar_e = None if col_tar == NINGUNA else col_tar
+        if avisos:
+            for av in avisos:
+                st.warning(f"**{av['TIPO']}** · {av['COLUMNA']}: {av['DETALLE']} → {av['REPARACION']}")
+            firma = [(a["TIPO"], a["COLUMNA"], a["REPARACION"]) for a in avisos]
+            if ss.get("avisos_anexo") != firma:
+                for av in avisos:
+                    D.registrar("Saneamiento de anexo", None, nivel="AVISO",
+                                contexto={"archivo": arch.name, "hoja": hoja, "columna": av["COLUMNA"]},
+                                reparacion=av["REPARACION"])
+                ss.avisos_anexo = firma
+        st.caption(f"Filas estimadas: **{filas_est:,}** · capacidad máxima **{config.CAPACIDAD_MAX_TECNOLOGIAS:,}**"
+                   .replace(",", ".") + (" · **Modo alto volumen** (bloques de "
+                                         f"{config.CHUNK_TECNOLOGIAS:,})".replace(",", ".") if volumen else ""))
+        items = extraer_items(info["muestra"], col_cod_e, col_des_e, col_tar_e)
+        with st.expander(f"Ver muestra del anexo ({len(items)} ítems)"):
+            st.dataframe(items.head(config.MAX_FILAS_VISTA), width="stretch", hide_index=True)
 
         # ---------- Paso 2: servicio por contrato HAM ----------
         paso("Paso 2 · Servicios por contrato HAM (lo que ya está parametrizado)")
@@ -382,29 +438,123 @@ with t_param:
         # ---------- Paso 4: procesar ----------
         paso("Paso 4 · Transformar y cruzar")
         if st.button("▶️ Procesar: códigos vigentes → redondeo → cruce con HAM", type="primary", width="stretch"):
-            with st.spinner("Buscando códigos vigentes, subcódigos y cruzando con HAM…"):
-                A = analizar(B, items, EQ.indice(nit))
-                TH = tabla_ham(HT, hs, nit) if HT is not None and hs.get("codigo") and hs.get("tarifa") else None
-                if TH is not None and TH.empty and nit:
-                    TH_sin_nit = tabla_ham(HT, hs, None)
-                    if len(TH_sin_nit):
-                        st.warning(f"⚠️ El NIT `{nit}` no coincidió en el archivo HAM; se comparará usando todos los registros del archivo HAM ({len(TH_sin_nit)} filas).")
-                        TH = TH_sin_nit
-                contratos_cruce = contratos or (sorted(TH["CONTRATO"].unique()) if TH is not None and len(TH) else [])
-                CMP = None
-                if TH is not None and len(TH) and contratos_cruce:
-                    CMP = comparar_anexo_vs_ham(A, TH, contratos_cruce, B)
-                    if auto_ham and (CMP.ACCION == "USAR CÓDIGO HAM").any():
-                        A = reaplicar_codigos(B, aplicar_codigos_ham(A, CMP, TH))
-                        CMP = comparar_anexo_vs_ham(A, TH, contratos_cruce, B)
-                ss.update(A=A, TH=TH, CMP=CMP, A_original=A.copy(), IA={}, contratos_cruce=contratos_cruce,
-                          meta_param={"nit": nit, "nombre": nombre, "contratos": contratos_cruce})
-                H.agregar(ss.get("usuario"), "Procesar anexo", f"{arch.name} | NIT {nit} | items={len(A)} | contratos={','.join(contratos_cruce[:3])}")
+            try:
+                with st.spinner("Buscando códigos vigentes, subcódigos y cruzando con HAM…"):
+                    TH = tabla_ham(HT, hs, nit) if HT is not None and hs.get("codigo") and hs.get("tarifa") else None
+                    if TH is not None and TH.empty and nit:
+                        TH_sin_nit = tabla_ham(HT, hs, None)
+                        if len(TH_sin_nit):
+                            st.warning(f"⚠️ El NIT `{nit}` no coincidió en el archivo HAM; se comparará usando todos los registros del archivo HAM ({len(TH_sin_nit)} filas).")
+                            TH = TH_sin_nit
+                    contratos_cruce = contratos or (sorted(TH["CONTRATO"].unique()) if TH is not None and len(TH) else [])
+                    if volumen:
+                        barra = st.progress(0.0, text="Procesando por bloques…")
+
+                        def _avance(n, num_bloque):
+                            barra.progress(min(n / config.CAPACIDAD_MAX_TECNOLOGIAS, 0.99),
+                                           text=f"Procesando {n:,} ítems · bloque {num_bloque}".replace(",", "."))
+
+                        meta = procesar_volumen(B, desc["archivo"], desc["tipo"], hoja, int(fila_enc),
+                                                columnas, col_cod_e, col_des_e, col_tar_e,
+                                                equivalencias=EQ.indice(nit), clave=arch.name,
+                                                callback=_avance)
+                        cmp_cnt, cmp_files = {}, []
+                        if TH is not None and len(TH) and contratos_cruce:
+                            cmp_iter = iterar_comparacion_ham(iterar_analisis_volumen(meta), TH, contratos_cruce, B)
+                            cmp_cnt, cmp_files = resumir_comparativo_iter(cmp_iter, meta["carpeta"])
+                        barra.empty()
+                        if meta["limitado"]:
+                            st.warning(f"⚠️ Se alcanzó la capacidad máxima de {config.CAPACIDAD_MAX_TECNOLOGIAS:,} tecnologías."
+                                       .replace(",", "."))
+                        ss.update(A=meta["vista"], A_original=None, TH=TH, CMP=None, IA={},
+                                  contratos_cruce=contratos_cruce, volumen_meta=meta,
+                                  volumen_cmp={"contadores": cmp_cnt, "archivos": cmp_files},
+                                  volumen_xlsx=None, volumen_mod=None, volumen_cmp_csv=None,
+                                  meta_param={"nit": nit, "nombre": nombre, "contratos": contratos_cruce})
+                        H.agregar(ss.get("usuario"), "Procesar anexo (alto volumen)",
+                                  f"{arch.name} | NIT {nit} | items={meta['filas']} | contratos={','.join(contratos_cruce[:3])}")
+                    else:
+                        bloques_items = AX.iterar_items(desc["archivo"], desc["tipo"], hoja, int(fila_enc),
+                                                        columnas, col_cod_e, col_des_e, col_tar_e,
+                                                        chunk_size=config.CHUNK_TECNOLOGIAS,
+                                                        max_items=config.CAPACIDAD_MAX_TECNOLOGIAS)
+                        items_full = pd.concat(list(bloques_items), ignore_index=True) if not volumen else items
+                        if items_full.empty:
+                            items_full = pd.DataFrame(columns=["FILA", "CODIGO_ANEXO", "DESCRIPCION_ANEXO", "TARIFA_ANEXO"])
+                        A = analizar(B, items_full, EQ.indice(nit))
+                        CMP = None
+                        if TH is not None and len(TH) and contratos_cruce:
+                            CMP = comparar_anexo_vs_ham(A, TH, contratos_cruce, B)
+                            if auto_ham and (CMP.ACCION == "USAR CÓDIGO HAM").any():
+                                A = reaplicar_codigos(B, aplicar_codigos_ham(A, CMP, TH))
+                                CMP = comparar_anexo_vs_ham(A, TH, contratos_cruce, B)
+                        ss.update(A=A, TH=TH, CMP=CMP, A_original=A.copy(), IA={}, volumen_meta=None,
+                                  contratos_cruce=contratos_cruce,
+                                  meta_param={"nit": nit, "nombre": nombre, "contratos": contratos_cruce})
+                        H.agregar(ss.get("usuario"), "Procesar anexo",
+                                  f"{arch.name} | NIT {nit} | items={len(A)} | contratos={','.join(contratos_cruce[:3])}")
+            except Exception as e:  # noqa: BLE001
+                D.notificar("Procesar anexo", e, contexto={"archivo": arch.name, "hoja": hoja, "nit": nit})
 
         A = ss.get("A")
         if A is None:
             raise _Salir()
         TH, CMP = ss.get("TH"), ss.get("CMP")
+        VM = ss.get("volumen_meta")
+        if VM:
+            paso("Resultado · Alto volumen")
+            cmp_info = ss.get("volumen_cmp") or {}
+            cmp_cnt = cmp_info.get("contadores", {})
+            cmp_files = cmp_info.get("archivos", [])
+            cols_mod = ["FILA", "ORIGEN_CAMBIO", "CODIGO_ANEXO", "CODIGO_SISTEMA", "CODIGO_FINAL",
+                        "DESCRIPCION_ANEXO", "DESCRIPCION_HAM", "TARIFA_ANEXO", "TARIFA_REDONDEADA",
+                        "DIF_TARIFA", "ESTADO_CODIGO", "FUENTE", "OBSERVACION"]
+            m = st.columns(5)
+            m[0].metric("Ítems", VM["filas"])
+            m[1].metric("Modificados", VM["cambios"])
+            m[2].metric("Revisar", VM["revisar"])
+            m[3].metric("OK HAM", cmp_cnt.get("OK", 0))
+            m[4].metric("Parametrizar", cmp_cnt.get("PARAMETRIZAR", 0))
+            st.caption("Procesamiento por bloques en disco. La edición manual y el agente IA están disponibles "
+                       f"para anexos menores a {config.UMBRAL_VOLUMEN:,} ítems.".replace(",", "."))
+            c_gen, c_x, c_csv = st.columns(3)
+            if c_gen.button("📦 Generar 17.ANEX completo", type="primary", width="stretch"):
+                with st.spinner("Generando 17.ANEX por bloques…"):
+                    try:
+                        idx_ham = indice_ham(TH) if TH is not None else None
+                        tec_iter = armar_17anex_bloques(iterar_analisis_volumen(VM), nit, nombre,
+                                                        contratos or ss.get("contratos_cruce") or [],
+                                                        cont_otrosi, referente, idx_ham)
+                        R = resumen_volumen(VM, nit, nombre, contratos or ss.get("contratos_cruce") or [], cmp_cnt)
+                        cmp_iter = (pd.read_parquet(p) for p in cmp_files) if cmp_files else None
+                        ss.volumen_xlsx = exportar_excel_bloques(tec_iter, iterar_analisis_volumen(VM),
+                                                                R, cmp_iter, CI_sel)
+                    except Exception as e:  # noqa: BLE001
+                        D.notificar("Generar 17.ANEX (alto volumen)", e)
+            if ss.get("volumen_xlsx"):
+                c_x.download_button("⬇️ Descargar 17.ANEX", ss.volumen_xlsx,
+                                    file_name=nombre_salida(nit, nombre), mime=XLSX,
+                                    type="primary", width="stretch")
+            if st.button("📝 Preparar modificados y cruce CSV", width="stretch"):
+                with st.spinner("Generando archivos por bloques…"):
+                    ss.volumen_mod = iterar_csv_bloques(
+                        (extraer_modificados(b) for b in iterar_analisis_volumen(VM)), cols_mod)
+                    if cmp_files:
+                        ss.volumen_cmp_csv = iterar_csv_bloques((pd.read_parquet(p) for p in cmp_files),
+                                                                ["FILA_ANALISIS", "CONTRATO", "CODIGO",
+                                                                 "DESCRIPCION", "TARIFA_ANEXO", "TARIFA_HAM",
+                                                                 "CODIGO_HAM_SUGERIDO", "ACCION", "RESULTADO"])
+            if ss.get("volumen_mod"):
+                c_x.download_button("⬇️ Modificados (.csv)", ss.volumen_mod,
+                                    file_name=f"MODIFICADOS_{nit or 'ANEXO'}.csv", mime="text/csv", width="stretch")
+            if ss.get("volumen_cmp_csv"):
+                c_csv.download_button("⬇️ Cruce HAM (.csv)", ss.volumen_cmp_csv,
+                                      file_name="cruce_ham.csv", mime="text/csv", width="stretch")
+            st.caption(f"Vista de los primeros {min(len(A), config.MAX_FILAS_VISTA):,} de {VM['filas']:,} ítems"
+                       .replace(",", "."))
+            st.dataframe(A.head(config.MAX_FILAS_VISTA), width="stretch", height=440, hide_index=True)
+            raise _Salir()
+
         MOD = extraer_modificados(A, ss.get("A_original"), CMP)
 
         # ---------- Resultados ----------
@@ -472,7 +622,10 @@ with t_param:
                     mask_m = MOD_ver.astype(str).apply(lambda col: col.str.contains(q_mod.strip(), case=False, na=False)).any(axis=1)
                     MOD_ver = MOD_ver[mask_m]
 
-                st.dataframe(MOD_ver, width="stretch", height=440, hide_index=True)
+                if len(MOD_ver) > config.MAX_FILAS_VISTA:
+                    st.caption(f"Vista limitada a {config.MAX_FILAS_VISTA:,} de {len(MOD_ver):,} filas"
+                               .replace(",", "."))
+                st.dataframe(MOD_ver.head(config.MAX_FILAS_VISTA), width="stretch", height=440, hide_index=True)
                 bm1, bm2, bm3 = st.columns(3)
                 if bm1.button("Abrir en pantalla completa", type="primary", width="stretch", key="btn_fs_tab"):
                     ss.meta_param = {"nit": nit, "nombre": nombre, "contratos": contratos or ss.get("contratos_cruce") or []}
@@ -503,7 +656,10 @@ with t_param:
                 ss.fullscreen_vista = "anexo"
                 st.rerun()
             vista = A[A.REVISAR == "SI"] if solo else A
-            ed = st.data_editor(vista, width="stretch", hide_index=True, key="editor",
+            if len(vista) > config.MAX_FILAS_EDITOR:
+                st.caption(f"Editor limitado a {config.MAX_FILAS_EDITOR:,} de {len(vista):,} filas; "
+                           "usa las equivalencias para correcciones masivas.".replace(",", "."))
+            ed = st.data_editor(vista.head(config.MAX_FILAS_EDITOR), width="stretch", hide_index=True, key="editor",
                                 disabled=[c for c in A.columns if c != "CODIGO_FINAL"],
                                 column_config={"ALTERNATIVAS": st.column_config.TextColumn(width="large"),
                                                "OBSERVACION": st.column_config.TextColumn(width="large")})
@@ -560,7 +716,10 @@ with t_param:
             if sub.empty:
                 st.success(vacio)
             else:
-                st.dataframe(sub, width="stretch", hide_index=True)
+                if len(sub) > config.MAX_FILAS_VISTA:
+                    st.caption(f"Vista limitada a {config.MAX_FILAS_VISTA:,} de {len(sub):,} filas"
+                               .replace(",", "."))
+                st.dataframe(sub.head(config.MAX_FILAS_VISTA), width="stretch", hide_index=True)
                 st.download_button(f"⬇️ Descargar {nombre_csv} ({len(sub)} filas)",
                                    sub.to_csv(index=False).encode("utf-8-sig"),
                                    file_name=nombre_csv, mime="text/csv")
@@ -577,8 +736,9 @@ with t_param:
         with r5:
             st.caption("Ítems del anexo sin código vigente claro (eliminados, desagregados, sin código).")
             _lista("REVISAR", "Nada pendiente por revisar en el cruce.")
-            st.dataframe(A[A.REVISAR == "SI"][["FILA", "CODIGO_ANEXO", "DESCRIPCION_ANEXO", "CODIGO_FINAL", "ESTADO_CODIGO",
-                                               "OBSERVACION", "ALTERNATIVAS"]], width="stretch", hide_index=True)
+            st.dataframe(A[A.REVISAR == "SI"].head(config.MAX_FILAS_VISTA)[
+                ["FILA", "CODIGO_ANEXO", "DESCRIPCION_ANEXO", "CODIGO_FINAL", "ESTADO_CODIGO",
+                 "OBSERVACION", "ALTERNATIVAS"]], width="stretch", hide_index=True)
         with r6:
             contratos_eff = contratos or ss.get("contratos_cruce") or []
             if not contratos_eff or not nit:
@@ -589,7 +749,10 @@ with t_param:
                 TEC = armar_17anex(A2, nit, nombre, contratos_eff, cont_otrosi, referente, idx_ham)
                 CMP2 = comparar_anexo_vs_ham(A2, TH, contratos_eff, B) if TH is not None else None
                 R = resumen(A2, TEC, nit, nombre, contratos_eff, CMP2)
-                st.dataframe(TEC, width="stretch", hide_index=True)
+                if len(TEC) > config.MAX_FILAS_VISTA:
+                    st.caption(f"Vista limitada a {config.MAX_FILAS_VISTA:,} de {len(TEC):,} filas"
+                               .replace(",", "."))
+                st.dataframe(TEC.head(config.MAX_FILAS_VISTA), width="stretch", hide_index=True)
                 datos = exportar_excel(TEC, A2, R, CMP2, CI_sel)
                 nom = nombre_salida(nit, nombre)
                 (config.SALIDAS_DIR / nom).write_bytes(datos)
@@ -600,6 +763,8 @@ with t_param:
                                   f"Cruce HAM:\n{CMP2.to_csv(index=False) if CMP2 is not None else 'sin HAM'}")[:15000]
     except _Salir:
         pass
+    except Exception as e:  # noqa: BLE001
+        D.notificar("Parametrizar", e, contexto={"archivo": ss.get("anexo_nombre", "")})
 
 # ================================ GLOSAS ================================
 with t_glosas:
@@ -968,3 +1133,49 @@ with t_hist:
                            file_name="historial_parametrizador.txt", mime="text/plain")
         st.download_button("Descargar historial (CSV)", dfh.to_csv(index=False).encode("utf-8-sig"),
                            file_name="historial_parametrizador.csv", mime="text/csv")
+
+# ================================ DIAGNÓSTICO ================================
+with t_diag:
+    ui.section_header("diagnostico", "Diagnóstico y auto-reparación",
+                      "Registro de errores, avisos de lectura y reparaciones automáticas de la app.")
+    registros = D.cargar(200)
+    errores = sum(1 for r in registros if r.get("nivel") == "ERROR")
+    reparados = sum(1 for r in registros if r.get("estado") == "REPARADO")
+    c_m1, c_m2, c_m3, c_m4 = st.columns(4)
+    c_m1.metric("Eventos registrados", len(registros))
+    c_m2.metric("Errores", errores)
+    c_m3.metric("Reparaciones", reparados)
+    c_m4.metric("Capacidad máxima", f"{config.CAPACIDAD_MAX_TECNOLOGIAS:,}".replace(",", "."))
+    c_acc1, c_acc2, c_acc3 = st.columns([1.4, 1, 1])
+    if c_acc1.button("🔧 Reparar automáticamente", type="primary", width="stretch"):
+        with st.spinner("Verificando directorios, caché y archivos temporales…"):
+            acciones = D.auto_reparar()
+            D.registrar("Auto-reparación", None, nivel="AVISO",
+                        contexto={"acciones": acciones}, reparacion="Comprobaciones finalizadas")
+            ss.diag_acciones = acciones
+        st.rerun()
+    if c_acc2.button("🧹 Limpiar registro", width="stretch"):
+        D.limpiar()
+        ss.diag_acciones = None
+        st.rerun()
+    if registros:
+        c_acc3.download_button("⬇️ Descargar informe", D.informe_texto().encode("utf-8-sig"),
+                               file_name="diagnostico_parametrizador.txt", mime="text/plain", width="stretch")
+    if ss.get("diag_acciones"):
+        st.dataframe(pd.DataFrame(ss.diag_acciones), width="stretch", hide_index=True)
+    if not registros:
+        st.info("Sin errores ni avisos registrados. Todo está funcionando correctamente ✅")
+    else:
+        vista_diag = pd.DataFrame([{k: r.get(k, "") for k in
+                                    ("fecha", "nivel", "origen", "mensaje", "estado", "reparacion")}
+                                   for r in registros])
+        st.dataframe(vista_diag, width="stretch", hide_index=True, height=420)
+        with st.expander("Ver trazas completas"):
+            for r in registros[:10]:
+                st.markdown(f"**[{r.get('fecha')}] {r.get('nivel')} · {r.get('origen')}** — {r.get('mensaje')}")
+                if r.get("contexto"):
+                    st.caption(f"Contexto: {r['contexto']}")
+                if r.get("reparacion"):
+                    st.caption(f"Reparación: {r['reparacion']}")
+                if r.get("traza"):
+                    st.code(r["traza"], language="python")
